@@ -1,0 +1,12 @@
+---
+# Used by cPanel's "Git Version Control": the repository is cloned outside the web
+# root, and "Deploy HEAD Commit" runs these tasks to copy the code into the live app.
+#
+# Only code is copied. .env, storage/, vendor/, bootstrap/ and public/ are never
+# touched (the server's public/.htaccess may carry the cPanel PHP handler). If a
+# release changes composer.json, bootstrap/ or public/, update those by hand.
+# Files deleted from the repository are not removed from the server.
+deployment:
+  tasks:
+    - export DEPLOYPATH=$HOME/public_html/expeditia
+    - test -f "$DEPLOYPATH/artisan" && /bin/cp -R app config database resources routes "$DEPLOYPATH/"

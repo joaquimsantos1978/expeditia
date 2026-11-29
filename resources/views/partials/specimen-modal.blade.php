@@ -82,6 +82,7 @@
                     </button>
                     <a id="specimenModalGbif" href="" target="_blank"
                        class="btn btn-sm btn-outline-secondary" style="display:none;">GBIF ↗</a>
+                    <span id="specimenModalOtherGbif" class="d-flex gap-2"></span>
                     <button type="button" class="btn btn-sm btn-secondary" data-bs-dismiss="modal">✕ Close</button>
                 </div>
             </div>
@@ -311,6 +312,20 @@ function fillModal(d) {
     const gbifLink = document.getElementById('specimenModalGbif');
     if (d.gbif) { gbifLink.href = `https://www.gbif.org/occurrence/${d.gbif}`; gbifLink.style.display = ''; }
     else          { gbifLink.style.display = 'none'; }
+
+    // The same occurrence in other datasets (merged into this specimen)
+    const others = document.getElementById('specimenModalOtherGbif');
+    others.innerHTML = '';
+    (d.otherGbif || []).forEach((gid, n) => {
+        const a = document.createElement('a');
+        a.href = `https://www.gbif.org/occurrence/${encodeURIComponent(gid)}`;
+        a.target = '_blank';
+        a.rel = 'noopener';
+        a.className = 'btn btn-sm btn-outline-secondary';
+        a.title = 'The same occurrence (same occurrenceID) in another GBIF dataset';
+        a.textContent = `GBIF ${n + 2} ↗`;
+        others.appendChild(a);
+    });
 
     const georefBtn = document.getElementById('specimenModalGeoref');
     if (georefBtn) {

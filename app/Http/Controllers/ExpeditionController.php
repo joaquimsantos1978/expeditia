@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Expedition;
+use App\Services\SpecimenMerger;
 use Illuminate\Http\Request;
 
 class ExpeditionController extends Controller
@@ -87,7 +88,7 @@ $totalMapItems = $expedition->mapItems()->count();
     return view('expeditions.show', compact('expedition', 'totalMapItems'));
 }
 
-public function mapData(string $qid)
+public function mapData(string $qid, SpecimenMerger $merger)
 {
     $expedition = Expedition::where('wikidata_qid', $qid)->firstOrFail();
 
@@ -100,7 +101,7 @@ public function mapData(string $qid)
             'map_items.id', 'map_items.type',
             'map_items.lat', 'map_items.lon',
             'map_items.name', 'map_items.date_label',
-            'map_items.order', 'map_items.description', 'map_items.image',
+            'map_items.order', 'map_items.description', 'map_items.image', 'map_items.source_id',
             'specimens.image as specimen_image',
             'specimens.gbif_id',
             'specimens.locality',
@@ -114,10 +115,12 @@ public function mapData(string $qid)
         ->orderBy('map_items.order')
         ->get();
 
+    $merger->decorate($items, $expedition);
+
     return response()->json($items);
 }
 
-public function itemDetail(string $qid, int $id)
+public function itemDetail(string $qid, int $id, SpecimenMerger $merger)
 {
     $expedition = Expedition::where('wikidata_qid', $qid)->firstOrFail();
 
@@ -145,12 +148,14 @@ public function itemDetail(string $qid, int $id)
         )
         ->firstOrFail();
 
+    $merger->decorate([$item], $expedition);
+
     return response()->json($item);
 }
 
 
 
-public function exportCsv(string $qid)
+public function exportCsv(string $qid, SpecimenMerger $merger)
 {
     $expedition = Expedition::where('wikidata_qid', $qid)->firstOrFail();
 
@@ -168,9 +173,11 @@ public function exportCsv(string $qid)
             'specimens.basis_of_record', 'specimens.type_status',
             'specimens.locality', 'specimens.verbatim_locality',
             'specimens.country', 'specimens.country_code',
-            'specimens.event_date', 'specimens.year', 'specimens.gbif_url',
+            'specimens.event_date', 'specimens.year', 'specimens.gbif_url', 'map_items.source_id',
         )
         ->get();
+
+    $merger->decorate($mapItems, $expedition);
 
     $filename = str_replace(' ', '_', $expedition->label ?? $qid) . '.csv';
 
@@ -188,7 +195,7 @@ public function exportCsv(string $qid)
             'recorded_by', 'identified_by', 'type_status',
             'locality', 'verbatim_locality', 'country', 'country_code',
             'lat', 'lon', 'institution_code', 'collection_code', 'catalog_number',
-            'basis_of_record', 'event_date', 'year', 'gbif_id', 'gbif_url',
+            'basis_of_record', 'event_date', 'year', 'gbif_id', 'gbif_url', 'other_gbif_ids',
         ]);
 
         foreach ($mapItems as $item) {
@@ -200,7 +207,7 @@ public function exportCsv(string $qid)
                 $item->country_code,     $item->lat,               $item->lon,
                 $item->institution_code, $item->collection_code,   $item->catalog_number,
                 $item->basis_of_record,  $item->event_date,        $item->year,
-                $item->gbif_id,          $item->gbif_url,
+                $item->gbif_id,          $item->gbif_url,          implode('|', $item->other_gbif_ids ?? []),
             ]);
         }
 
@@ -210,7 +217,7 @@ public function exportCsv(string $qid)
     return response()->stream($callback, 200, $headers);
 }
 
-public function exportJson(string $qid)
+public function exportJson(string $qid, SpecimenMerger $merger)
 {
     $expedition = Expedition::where('wikidata_qid', $qid)->firstOrFail();
 
@@ -228,9 +235,11 @@ public function exportJson(string $qid)
             'specimens.basis_of_record', 'specimens.type_status',
             'specimens.locality', 'specimens.verbatim_locality',
             'specimens.country', 'specimens.country_code',
-            'specimens.event_date', 'specimens.year', 'specimens.gbif_url',
+            'specimens.event_date', 'specimens.year', 'specimens.gbif_url', 'map_items.source_id',
         )
         ->get();
+
+    $merger->decorate($mapItems, $expedition);
 
     return response()->json([
         'expedition' => [

@@ -7,6 +7,8 @@ use App\Models\MapItem;
 
 class MapBuilderService
 {
+    public function __construct(protected SpecimenMerger $merger) {}
+
     /**
      * Rebuild the map_items table for a given expedition.
      * Merges points (Wikidata) and specimens (GBIF/Bionomia) into a single ordered list.
@@ -35,21 +37,26 @@ class MapBuilderService
         }
 
         // --- 2. Collect relevant specimens ---
-foreach ($expedition->specimens as $specimen) {
-    $sortKey = $this->toSortKey($specimen->event_date);
+        // The same occurrence published in two datasets is one item (see SpecimenMerger):
+        // the most complete record leads, the others fill what it lacks.
+        foreach ($this->merger->group($expedition->specimens) as $group) {
+            $specimen = $group[0];
+            $date     = $this->merger->firstValue($group, 'event_date');
+            $located  = $this->merger->coordinateSource($group);
 
-    $items[] = [
-        'sort_key'    => $sortKey,
-        'type'        => 'specimen',
-        'source_id'   => $specimen->id,
-        'date_label'  => $this->stripTime($specimen->event_date),
-        'name'        => $specimen->scientific_name,
-        'description' => $this->buildSpecimenDescription($specimen),
-        'image'       => $specimen->image,
-        'lat'         => $specimen->lat ?: null,
-        'lon'         => $specimen->lon ?: null,
-    ];
-}
+            $items[] = [
+                'sort_key'    => $this->toSortKey($date),
+                'type'        => 'specimen',
+                'source_id'   => $specimen->id,
+                'date_label'  => $this->stripTime($date),
+                'name'        => $this->merger->firstValue($group, 'scientific_name'),
+                'description' => $this->buildSpecimenDescription($specimen),
+                'image'       => $this->merger->firstValue($group, 'image'),
+                'lat'         => $located?->lat ?: null,
+                'lon'         => $located?->lon ?: null,
+            ];
+        }
+
         // --- 3. Sort by date ---
         usort($items, fn($a, $b) => strcmp($a['sort_key'], $b['sort_key']));
 

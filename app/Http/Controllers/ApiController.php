@@ -60,7 +60,7 @@ class ApiController extends Controller
         ]);
     }
 
-    public function items(string $qid)
+    public function items(string $qid, \App\Services\SpecimenMerger $merger)
     {
         $expedition = Expedition::where('wikidata_qid', $qid)->firstOrFail();
 
@@ -80,8 +80,11 @@ class ApiController extends Controller
                 'specimens.country', 'specimens.country_code',
                 'specimens.event_date', 'specimens.year', 'specimens.gbif_url',
                 'specimens.coord_source', 'specimens.coord_status', 'specimens.coord_uncertainty_m',
+                'map_items.source_id',
             )
             ->get();
+
+        $merger->decorate($items, $expedition);
 
         return response()->json([
             'expedition'   => $expedition->wikidata_qid,

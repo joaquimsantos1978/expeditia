@@ -14,6 +14,7 @@ use App\Services\BionomiaService;
 use App\Services\GeoreferenceService;
 use App\Services\MapBuilderService;
 use App\Services\SearchService;
+use App\Services\SyncGuard;
 use App\Services\InstitutionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Http;
@@ -37,6 +38,7 @@ class SyncController extends Controller
         protected MapBuilderService $mapBuilder,
         protected SearchService     $search,
         protected InstitutionService $institutions,
+        protected SyncGuard         $guard,
     ) {}
 
     // -------------------------------------------------------------------------
@@ -567,6 +569,7 @@ class SyncController extends Controller
         }
         $expedition->synced_at = now();
         $expedition->save();
+        $this->guard->clearActive($expedition->id); // finished: a new sync may start
 
         $this->institutions->refreshStats();
 
@@ -836,6 +839,40 @@ class SyncController extends Controller
             return response()->json(['status' => 'error', 'message' => 'Expedition ' . $qid . ' not found.'], 404);
         }
 
+        // Starting over wipes the specimen links and resets the cursors, which would wreck a
+        // sync that is already under way. Take the step lock so that two clicks at the same
+        // moment cannot both get past the check.
+        $lock = $this->guard->acquireStep($expedition->id);
+        if ($lock === null) return $this->alreadyRunning($expedition, 0);
+
+        try {
+            $since = $this->guard->secondsSinceActivity($expedition->id);
+            if ($since !== null) return $this->alreadyRunning($expedition, $since);
+
+            $response = $this->startResync($request, $expedition);
+            $this->guard->markActive($expedition->id);
+
+            return $response;
+        } finally {
+            $this->guard->releaseStep($expedition->id, $lock);
+        }
+    }
+
+    private function alreadyRunning(Expedition $expedition, int $secondsAgo)
+    {
+        $wait = max(5, SyncGuard::ACTIVE_WINDOW - $secondsAgo);
+
+        return response()->json([
+            'status'      => 'busy',
+            'kind'        => 'already_running',
+            'message'     => "A sync of this expedition is already running (its last step was {$secondsAgo} s ago). " .
+                             "Let it finish — if it was interrupted, you can start a new one in about {$wait} s.",
+            'retry_after' => $wait,
+        ], 409);
+    }
+
+    private function startResync(Request $request, Expedition $expedition)
+    {
         $expedition->synced_at = null;
         $expedition->save();
 
@@ -966,6 +1003,15 @@ class SyncController extends Controller
                     ['value' => $next, 'updated_at' => now()]
                 );
                 return response()->json(['status' => 'error', 'message' => $e->getMessage(), 'steps' => $steps]);
+            }
+
+            if ($response->status() === 409 && $response->json('status') === 'busy') {
+                // Another request is working on this expedition: leave the chain where it is
+                DB::table('sync_state')->updateOrInsert(
+                    ['key' => 'sync_next_url'],
+                    ['value' => $next, 'updated_at' => now()]
+                );
+                return response()->json(['status' => 'busy', 'message' => $response->json('message'), 'steps' => $steps]);
             }
 
             if (!$response->ok()) {

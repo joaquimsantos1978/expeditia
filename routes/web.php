@@ -7,6 +7,7 @@ use App\Http\Controllers\SyncController;
 use App\Http\Controllers\ApiController;
 use App\Http\Controllers\PageController;
 use App\Http\Controllers\InstitutionController;
+use App\Http\Middleware\GuardExpeditionStep;
 
 // Public views
 Route::get('/', [ExpeditionController::class, 'index'])->name('expeditions.index');
@@ -50,12 +51,15 @@ Route::prefix('api')->group(function () {
 // Sync
 Route::get('/sync/reindex',                  [SyncController::class, 'reindexAll'])->name('sync.reindex');
 Route::get('/sync/expeditions',              [SyncController::class, 'syncExpeditionList'])->name('sync.expeditions');
-Route::get('/sync/expedition/{id}/meta',     [SyncController::class, 'syncExpeditionMeta'])->name('sync.expedition.meta');
-Route::get('/sync/expedition/{id}/points',   [SyncController::class, 'syncExpeditionPoints'])->name('sync.expedition.points');
-Route::get('/sync/expedition/{id}/gbif',     [SyncController::class, 'syncExpeditionGbif'])->name('sync.expedition.gbif');
-Route::get('/sync/expedition/{id}/georeference', [SyncController::class, 'syncExpeditionGeoreference'])->name('sync.expedition.georeference');
-Route::get('/sync/expedition/{id}/bionomia', [SyncController::class, 'syncExpeditionBionomia'])->name('sync.expedition.bionomia');
-Route::get('/sync/expedition/{id}/gbif-enrich', [SyncController::class, 'syncExpeditionGbifEnrich'])->name('sync.expedition.gbif-enrich');
+// The steps of one expedition run one at a time (see App\Services\SyncGuard)
+Route::middleware(GuardExpeditionStep::class)->group(function () {
+    Route::get('/sync/expedition/{id}/meta',     [SyncController::class, 'syncExpeditionMeta'])->name('sync.expedition.meta');
+    Route::get('/sync/expedition/{id}/points',   [SyncController::class, 'syncExpeditionPoints'])->name('sync.expedition.points');
+    Route::get('/sync/expedition/{id}/gbif',     [SyncController::class, 'syncExpeditionGbif'])->name('sync.expedition.gbif');
+    Route::get('/sync/expedition/{id}/georeference', [SyncController::class, 'syncExpeditionGeoreference'])->name('sync.expedition.georeference');
+    Route::get('/sync/expedition/{id}/bionomia', [SyncController::class, 'syncExpeditionBionomia'])->name('sync.expedition.bionomia');
+    Route::get('/sync/expedition/{id}/gbif-enrich', [SyncController::class, 'syncExpeditionGbifEnrich'])->name('sync.expedition.gbif-enrich');
+});
 Route::get('/sync/resync/{qid}',             [SyncController::class, 'resyncExpedition'])->name('sync.resync');
 Route::get('/sync/specimen/{gbifId}/refresh', [SyncController::class, 'refreshSpecimen'])
     ->where('gbifId', '[0-9]+')

@@ -113,6 +113,7 @@
         const step  = data.step ?? data.status ?? '';
         const label = data.label ? ` — <em>${data.label}</em>` : '';
 
+        if (data.status === 'busy')  return { msg: '⏳ ' + data.message };
         if (data.status === 'done')  return { msg: `✅ Sync complete${doneNote(step, data)}`, type: 'success' };
         if (data.status === 'error') return { msg: '❌ ' + (data.message ?? 'Unknown error'), type: 'error' };
 
@@ -219,6 +220,26 @@
         return { url: candidate, otherExpedition: false };
     }
 
+    // One request of the chain. When the server says another request for this expedition
+    // is still running (409 busy), wait and ask again — up to about a minute — instead of
+    // reporting a failure. Any other busy answer (a sync already under way) is returned as is.
+    async function fetchStep(url) {
+        for (let attempt = 0; ; attempt++) {
+            const res  = await fetch(url);
+            const busy = res.status === 409 ? await res.json().catch(() => null) : null;
+
+            if (busy && busy.status === 'busy') {
+                if (busy.kind !== 'step_busy' || attempt >= 12) return busy;
+                if (attempt === 0) appendLine('⏳ ' + busy.message);
+                await new Promise(r => setTimeout(r, (busy.retry_after ?? 5) * 1000));
+                continue;
+            }
+
+            if (!res.ok) throw new Error('HTTP ' + res.status);
+            return await res.json();
+        }
+    }
+
     async function runChain(startUrl, redirectUrl) {
             console.log('stepToMessage redirectUrl:', redirectUrl);
                 console.log('runChain redirectUrl:', redirectUrl);
@@ -228,9 +249,7 @@
         while (next && syncRunning) {
             let data;
             try {
-                const res = await fetch(next);
-                if (!res.ok) throw new Error('HTTP ' + res.status);
-                data = await res.json();
+                data = await fetchStep(next);
             } catch (err) {
                 appendLine('❌ Request failed: ' + err.message, 'error');
                 break;

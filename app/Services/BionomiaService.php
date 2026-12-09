@@ -36,11 +36,14 @@ class BionomiaService
     //   ['done' => true,  'skipped' => true,  'count' => 0]   — no changes / nothing to do
     //   ['done' => false, 'skipped' => false, 'count' => int] — more work remains
     //   ['done' => true,  'skipped' => false, 'count' => int] — import finished
+    //
+    // Every result also carries 'phase', for the sync log: download | import |
+    // up_to_date | no_profile | failed.
     // -------------------------------------------------------------------------
     public function syncPersonSpecimensPage(Person $person, Expedition $expedition): array
     {
         if (!$person->bionomia_id) {
-            return ['done' => true, 'skipped' => true, 'count' => 0];
+            return ['done' => true, 'skipped' => true, 'count' => 0, 'phase' => 'no_profile'];
         }
 
         $stateKey = 'bionomia_cursor_' . $person->wikidata_qid;
@@ -90,7 +93,7 @@ class BionomiaService
                 ->get(self::API_URL . $person->bionomia_id . '/specimens.jsonld');
 
             if ($meta->ok() && is_array($meta->json()) && $this->isUpToDate($meta->json(), $person)) {
-                return ['done' => true, 'skipped' => true, 'count' => 0];
+                return ['done' => true, 'skipped' => true, 'count' => 0, 'phase' => 'up_to_date'];
             }
         }
 
@@ -127,14 +130,14 @@ class BionomiaService
             \Log::warning("Bionomia CSV fetch failed for {$person->wikidata_qid} (bionomia_id: {$person->bionomia_id}, url: {$url}): HTTP " . (isset($response) ? $response->status() : 'n/a') . " — {$got}");
             @unlink($tmp);
             \DB::table('sync_state')->where('key', $stateKey)->delete();
-            return ['done' => true, 'skipped' => false, 'count' => 0];
+            return ['done' => true, 'skipped' => false, 'count' => 0, 'phase' => 'failed'];
         }
 
         rename($tmp, $path);
         \DB::table('sync_state')->updateOrInsert(['key' => $stateKey], ['value' => '0']);
 
         // Download is its own request; the import starts on the next call.
-        return ['done' => false, 'skipped' => false, 'count' => 0];
+        return ['done' => false, 'skipped' => false, 'count' => 0, 'phase' => 'download'];
     }
 
     // -------------------------------------------------------------------------
@@ -146,7 +149,7 @@ class BionomiaService
         $fh = fopen($path, 'rb');
         if (!$fh) {
             \DB::table('sync_state')->where('key', $stateKey)->delete();
-            return ['done' => true, 'skipped' => false, 'count' => 0];
+            return ['done' => true, 'skipped' => false, 'count' => 0, 'phase' => 'failed'];
         }
 
         $header = fgetcsv($fh, 0, ',', '"', '');
@@ -190,7 +193,7 @@ class BionomiaService
         fclose($fh);
 
         if (!$eof) {
-            return ['done' => false, 'skipped' => false, 'count' => $count];
+            return ['done' => false, 'skipped' => false, 'count' => $count, 'phase' => 'import'];
         }
 
         // Whole file imported — clean up and mark the person as synced
@@ -199,7 +202,7 @@ class BionomiaService
         $person->bionomia_synced_at = now();
         $person->save();
 
-        return ['done' => true, 'skipped' => false, 'count' => $count];
+        return ['done' => true, 'skipped' => false, 'count' => $count, 'phase' => 'import'];
     }
 
     private function csvPath(Person $person): string

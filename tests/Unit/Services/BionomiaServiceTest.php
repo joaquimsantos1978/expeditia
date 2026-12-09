@@ -176,4 +176,49 @@ class BionomiaServiceTest extends TestCase
         $this->assertTrue($r['skipped']);
         Http::assertNotSent(fn($req) => str_contains($req->url(), '/specimens.csv'));
     }
+
+    public function test_every_call_says_which_phase_it_was_for_the_sync_log(): void
+    {
+        Http::fake(['bionomia.net/*' => Http::response($this->csv(), 200)]);
+
+        [$person, $exp] = $this->make();
+        $service = new BionomiaService();
+        $service->importBatchRows     = 2;
+        $service->importBudgetSeconds = 0;
+
+        $phases = [];
+        do {
+            $r = $service->syncPersonSpecimensPage($person, $exp);
+            $phases[] = $r['phase'];
+        } while (!$r['done'] && count($phases) < 10);
+
+        // one call to download, then the import batch by batch
+        $this->assertSame('download', $phases[0]);
+        $this->assertSame(['import'], array_values(array_unique(array_slice($phases, 1))));
+        $this->assertGreaterThan(2, count($phases));
+    }
+
+    public function test_the_phase_tells_a_failure_a_skip_and_a_missing_profile_apart(): void
+    {
+        [$person, $exp] = $this->make();
+
+        Http::fake(['bionomia.net/*' => Http::response('<html>Just a moment...</html>', 403)]);
+        $this->assertSame('failed', (new BionomiaService())->syncPersonSpecimensPage($person, $exp)['phase']);
+
+        $noProfile = Person::create(['wikidata_qid' => 'Q999', 'bionomia_id' => null]);
+        $this->assertSame('no_profile', (new BionomiaService())->syncPersonSpecimensPage($noProfile, $exp)['phase']);
+    }
+
+    public function test_the_phase_says_when_nothing_has_changed_since_the_last_sync(): void
+    {
+        Http::fake([
+            'api.bionomia.net/*' => Http::response(['dateModified' => '2020-01-01T00:00:00+00:00'], 200),
+            'bionomia.net/*'     => Http::response($this->csv(), 200),
+        ]);
+        [$person, $exp] = $this->make();
+        $person->bionomia_synced_at = '2021-01-01 00:00:00';
+        $person->save();
+
+        $this->assertSame('up_to_date', (new BionomiaService())->syncPersonSpecimensPage($person, $exp)['phase']);
+    }
 }

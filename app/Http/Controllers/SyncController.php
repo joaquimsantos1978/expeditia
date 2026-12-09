@@ -490,6 +490,7 @@ class SyncController extends Controller
             ->get();
 
         $updated         = 0;
+        $checked         = 0;
         $lastProcessedId = $lastId;
 
         // Batched: one georeference.it request per BATCH_SIZE specimens
@@ -516,6 +517,7 @@ class SyncController extends Controller
                     usleep(220000); // ~270 req/min
                 }
                 $lastProcessedId = $specimen->id;
+                $checked++;
             }
 
             if ($records !== null) usleep(300000); // be gentle between batches
@@ -533,16 +535,18 @@ class SyncController extends Controller
         // If georeference.it is down, finish the expedition without it rather
         // than failing the whole chain: coordinates stay as GBIF/Bionomia gave
         // them and a later resync will pick georeference.it up again.
-        $hasMore = !$georeferenceDown && $expedition->specimens()
+        $remaining = $georeferenceDown ? 0 : $expedition->specimens()
             ->whereNotNull('specimens.gbif_id')
             ->where('specimens.id', '>', $lastProcessedId)
-            ->exists();
+            ->count();
 
-        if ($hasMore) {
+        if ($remaining > 0) {
             return response()->json([
-                'status'  => 'ok',
-                'step'    => 'georeference',
-                'updated' => $updated,
+                'status'    => 'ok',
+                'step'      => 'georeference',
+                'updated'   => $updated,
+                'checked'   => $checked,
+                'remaining' => $remaining,
                 'next'    => route('sync.expedition.georeference', ['id' => $id, 'token' => $request->token]),
             ]);
         }
@@ -572,6 +576,7 @@ class SyncController extends Controller
                 'step'      => 'georeference',
                 'map_items' => $count,
                 'georeference_down' => $georeferenceDown,
+                'checked'   => $checked,
                 'updated'   => $updated,
                 'message'   => 'Expedition synced.',
             ]);
@@ -585,6 +590,7 @@ class SyncController extends Controller
                 'step'      => 'georeference',
                 'map_items' => $count,
                 'georeference_down' => $georeferenceDown,
+                'checked'   => $checked,
                 'updated'   => $updated,
                 'next'      => route('sync.expedition.meta', ['id' => $nextExpedition->id, 'token' => $request->token]),
             ]);
@@ -595,6 +601,7 @@ class SyncController extends Controller
             'step'      => 'georeference',
             'map_items' => $count,
             'georeference_down' => $georeferenceDown,
+            'checked'   => $checked,
             'updated'   => $updated,
             'message'   => 'All expeditions synced.',
         ]);
@@ -650,6 +657,7 @@ class SyncController extends Controller
             'skipped'    => $result['skipped'] ?? false,
             'page_done'  => $result['done'],
             'page_count' => $result['count'],
+            'phase'      => $result['phase'] ?? null,
             'next'       => route('sync.expedition.bionomia', ['id' => $id, 'token' => $request->token]),
         ]);
     }
@@ -680,13 +688,16 @@ class SyncController extends Controller
             );
         }
 
-        $hasMore = $this->specimensNeedingGbifEnrich($expedition, $result['lastProcessedId'], $force)->exists();
+        // How many are still to look at, so the log can show progress instead of identical lines
+        $remaining = $this->specimensNeedingGbifEnrich($expedition, $result['lastProcessedId'], $force)->count();
 
-        if ($hasMore) {
+        if ($remaining > 0) {
             return response()->json([
-                'status'  => 'ok',
-                'step'    => 'gbif_enrich',
-                'updated' => $result['updated'],
+                'status'    => 'ok',
+                'step'      => 'gbif_enrich',
+                'updated'   => $result['updated'],
+                'checked'   => $result['checked'],
+                'remaining' => $remaining,
                 'next'    => route('sync.expedition.gbif-enrich', ['id' => $id, 'token' => $request->token]),
             ]);
         }
@@ -696,10 +707,12 @@ class SyncController extends Controller
         DB::table('sync_state')->where('key', 'force_refresh_' . $id)->delete();
 
         return response()->json([
-            'status'  => 'ok',
-            'step'    => 'gbif_enrich',
-            'updated' => $result['updated'],
-            'next'    => route('sync.expedition.gbif', ['id' => $id, 'token' => $request->token]),
+            'status'    => 'ok',
+            'step'      => 'gbif_enrich',
+            'updated'   => $result['updated'],
+            'checked'   => $result['checked'],
+            'remaining' => 0,
+            'next'      => route('sync.expedition.gbif', ['id' => $id, 'token' => $request->token]),
         ]);
     }
 
@@ -1077,6 +1090,7 @@ class SyncController extends Controller
         $specimens = $this->specimensNeedingGbifEnrich($expedition, $afterId, $force)->limit($limit)->get();
 
         $updated         = 0;
+        $checked         = 0;
         $lastProcessedId = $afterId;
         $startTime       = time();
 
@@ -1092,9 +1106,10 @@ class SyncController extends Controller
                 || $specimen->lat != $hadLat || $specimen->lon != $hadLon) $updated++;
 
             $lastProcessedId = $specimen->id;
+            $checked++;
         }
 
-        return ['updated' => $updated, 'lastProcessedId' => $lastProcessedId];
+        return ['updated' => $updated, 'checked' => $checked, 'lastProcessedId' => $lastProcessedId];
     }
 
     /**

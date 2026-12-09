@@ -81,6 +81,34 @@
         return '';
     }
 
+    // These steps work through an expedition's specimens in batches, one log line per
+    // batch. Show how far along they are, so a run of lines reads as progress:
+    //   🖼️ GBIF enrich: checked 300, updated 4 — 1,099 to go
+    function batchMessage(label, verb, data) {
+        const n = (data.updated ?? 0);
+        if (data.checked === undefined) return `${label}: ${n} specimen(s) ${verb}`;      // a server without progress info
+
+        const left = data.remaining > 0 ? ` — ${Number(data.remaining).toLocaleString('en')} to go` : '';
+        return `${label}: checked ${Number(data.checked).toLocaleString('en')}, ${verb} ${n}${left}`;
+    }
+
+    // Each person with a Bionomia profile takes several calls: one to download their
+    // specimen list, then one or more to import it. Say which, so the repeats in the
+    // log read as progress instead of duplicates.
+    function bionomiaMessage(data) {
+        const who  = `<em>${escapeHtml(data.person ?? '')}</em>`;
+        const n    = data.page_count ?? 0;
+        const noun = n === 1 ? 'specimen' : 'specimens';
+
+        switch (data.phase) {
+            case 'download':   return `🧬 Bionomia: ${who} — specimen list downloaded`;
+            case 'import':     return `🧬 Bionomia: ${who} — imported ${n} ${noun}${data.page_done ? ' (done)' : ', more to come'}`;
+            case 'up_to_date': return `🧬 Bionomia: ${who} — nothing new since the last sync, skipped`;
+            case 'no_profile': return `🧬 Bionomia: ${who} — no Bionomia profile, skipped`;
+            case 'failed':     return `⚠️ Bionomia: ${who} — could not fetch the specimen list (will be retried on the next sync)`;
+            default:           return `🧬 Bionomia: ${who} processed`;      // a server without 'phase'
+        }
+    }
     function stepToMessage(data, redirectUrl) {
         const step  = data.step ?? data.status ?? '';
         const label = data.label ? ` — <em>${data.label}</em>` : '';
@@ -102,11 +130,11 @@
             case 'gbif':
                 return { msg: `🔬 GBIF: ${data.gbif_count ?? 0} specimen(s) imported` };
             case 'gbif_enrich':
-                return { msg: `🖼️ GBIF enrich: ${data.updated ?? 0} specimen(s) updated` };
+                return { msg: batchMessage('🖼️ GBIF enrich', 'updated', data) };
             case 'georeference':
-                return { msg: `🌍 georeference.it: ${data.updated ?? 0} specimen(s) corrected` };
+                return { msg: batchMessage('🌍 georeference.it', 'corrected', data) };
             case 'bionomia':
-                return { msg: `🧬 Bionomia: <em>${data.person ?? ''}</em> processed` };
+                return { msg: bionomiaMessage(data) };
             default:
                 if (data.synced) {
                     const link = redirectUrl ? ` <a href="${redirectUrl}" class="text-success">View expedition →</a>` : '';

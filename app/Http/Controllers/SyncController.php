@@ -210,10 +210,8 @@ class SyncController extends Controller
 
         $itinerary = $this->wikidata->extractItinerary($entity);
 
-        // ── FIX: wipe existing points HERE, before saving itinerary to state ──
-        // This ensures stale Wikidata points are cleared on every resync,
-        // regardless of whether state was pre-seeded by resyncExpedition().
-        Point::where('expedition_id', $expedition->id)->delete();
+        // The old points are NOT wiped here: the page keeps showing them while the rest of
+        // the sync runs, and the points step replaces them in one go (see there).
 
         if (!empty($itinerary)) {
             DB::table('sync_state')->updateOrInsert(
@@ -260,14 +258,13 @@ class SyncController extends Controller
             // No state from meta step — fetch directly (e.g. called in isolation)
             $entity    = $this->wikidata->getEntity($expedition->wikidata_qid);
             $itinerary = $entity ? $this->wikidata->extractItinerary($entity) : [];
-
-            // Safety net: clear any stale points if we got here without a prior meta step
-            Point::where('expedition_id', $expedition->id)->delete();
         }
 
         $nextUrl = route('sync.expedition.bionomia', ['id' => $id, 'token' => $request->token]);
 
         if (empty($itinerary)) {
+            // Wikidata no longer lists any itinerary: the old points go too
+            Point::where('expedition_id', $expedition->id)->delete();
             DB::table('sync_state')->where('key', $stateKey)->delete();
             return response()->json([
                 'status' => 'ok',
@@ -290,6 +287,7 @@ class SyncController extends Controller
         }
 
         $saved    = 0;
+        $rows     = []; // [match keys, values] for each point to store
         $placeLog = []; // one entry per itinerary point, shown line by line in the sync log
         foreach ($itinerary as $pointData) {
             $place = $places[$pointData['qid']] ?? null;
@@ -314,7 +312,7 @@ class SyncController extends Controller
                 continue;
             }
 
-            Point::updateOrCreate(
+            $rows[] = [
                 [
                     'expedition_id' => $expedition->id,
                     'wikidata_qid'  => $pointData['qid'],
@@ -330,12 +328,19 @@ class SyncController extends Controller
                     'image'         => $place['image'],
                     'lat'           => $place['lat'],
                     'lon'           => $place['lon'],
-                ]
-            );
+                ],
+            ];
             $saved++;
             $entry['saved'] = true;
             $placeLog[] = $entry;
         }
+
+        // Replace the old itinerary in one transaction: nobody sees it empty, and if anything
+        // fails above the old points stay.
+        DB::transaction(function () use ($expedition, $rows) {
+            Point::where('expedition_id', $expedition->id)->delete();
+            foreach ($rows as [$match, $values]) Point::updateOrCreate($match, $values);
+        });
 
         DB::table('sync_state')->where('key', $stateKey)->delete();
 
@@ -834,10 +839,13 @@ class SyncController extends Controller
         $expedition->synced_at = null;
         $expedition->save();
 
-        // Full clean slate for resync — including Points (FIX: was missing before)
-        Point::where('expedition_id', $expedition->id)->delete();
+        // Start from no specimen links, so any that no longer apply are gone at the end.
+        //
+        // Points and map items are deliberately NOT wiped: the expedition page reads them, and
+        // deleting them here showed an empty expedition for the whole sync (minutes, for a big
+        // one). The points step and MapBuilder replace them, each in one transaction, once the
+        // new ones are ready.
         \App\Models\ExpeditionOccurrence::where('expedition_id', $expedition->id)->delete();
-        \App\Models\MapItem::where('expedition_id', $expedition->id)->delete();
 
         // Force fresh Bionomia re-fetch for all participants
         $expedition->people()->update(['bionomia_synced_at' => null]);

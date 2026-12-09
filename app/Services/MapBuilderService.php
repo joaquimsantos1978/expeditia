@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\Expedition;
 use App\Models\MapItem;
+use Illuminate\Support\Facades\DB;
 
 class MapBuilderService
 {
@@ -60,23 +61,27 @@ class MapBuilderService
         // --- 3. Sort by date ---
         usort($items, fn($a, $b) => strcmp($a['sort_key'], $b['sort_key']));
 
-        // --- 4. Wipe old map items and insert new ones ---
-        MapItem::where('expedition_id', $expedition->id)->delete();
+        // --- 4. Replace the old map items with the new ones ---
+        // In one transaction: the page reads these rows while a sync is still running, so it
+        // must see either the old set or the new one, never an empty or half-built map.
+        DB::transaction(function () use ($expedition, $items) {
+            MapItem::where('expedition_id', $expedition->id)->delete();
 
-        foreach ($items as $order => $item) {
-            MapItem::create([
-                'expedition_id' => $expedition->id,
-                'order'         => $order + 1,
-                'type'          => $item['type'],
-                'source_id'     => $item['source_id'],
-                'date_label'    => $item['date_label'],
-                'name'          => $item['name'],
-                'description'   => $item['description'],
-                'image'         => $item['image'],
-                'lat'           => $item['lat'],
-                'lon'           => $item['lon'],
-            ]);
-        }
+            foreach ($items as $order => $item) {
+                MapItem::create([
+                    'expedition_id' => $expedition->id,
+                    'order'         => $order + 1,
+                    'type'          => $item['type'],
+                    'source_id'     => $item['source_id'],
+                    'date_label'    => $item['date_label'],
+                    'name'          => $item['name'],
+                    'description'   => $item['description'],
+                    'image'         => $item['image'],
+                    'lat'           => $item['lat'],
+                    'lon'           => $item['lon'],
+                ]);
+            }
+        });
 
         return count($items);
     }

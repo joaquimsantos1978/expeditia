@@ -15,7 +15,11 @@ protected $fillable = [
 ];
     public function expeditions()
     {
-        return $this->belongsToMany(Expedition::class, 'expedition_people');
+        $relation = $this->belongsToMany(Expedition::class, 'expedition_people');
+
+        $columns = Expedition::participationPivotColumns();
+
+        return $columns ? $relation->withPivot(...$columns) : $relation;
     }
 
     public function specimens()

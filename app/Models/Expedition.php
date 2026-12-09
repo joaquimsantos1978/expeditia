@@ -18,6 +18,7 @@ class Expedition extends Model
     ];
 
     private static ?bool $participationDates = null;
+    private static ?bool $participationDetails = null;
 
     /**
      * Whether expedition_people has the columns for a participant's own dates.
@@ -30,16 +31,33 @@ class Expedition extends Model
         return self::$participationDates ??= Schema::hasColumn('expedition_people', 'start_time');
     }
 
+    /** Same for the `details` column (roles and end cause). */
+    public static function participationDetailsSupported(): bool
+    {
+        return self::$participationDetails ??= Schema::hasColumn('expedition_people', 'details');
+    }
+
     public static function forgetParticipationDatesSupport(): void
     {
         self::$participationDates = null;
+        self::$participationDetails = null;
     }
 
+    /** The extra expedition_people columns that exist, for withPivot(). */
+    public static function participationPivotColumns(): array
+    {
+        return array_merge(
+            self::participationDatesSupported() ? ['start_time', 'end_time'] : [],
+            self::participationDetailsSupported() ? ['details'] : [],
+        );
+    }
     public function people()
     {
         $relation = $this->belongsToMany(Person::class, 'expedition_people');
 
-        return self::participationDatesSupported() ? $relation->withPivot('start_time', 'end_time') : $relation;
+        $columns = self::participationPivotColumns();
+
+        return $columns ? $relation->withPivot(...$columns) : $relation;
     }
 
     public function points()

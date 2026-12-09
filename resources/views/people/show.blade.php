@@ -157,7 +157,7 @@
         badge.href = `/expedition/${exp.qid}`;
         badge.className = 'small d-flex align-items-center text-decoration-none';
         badge.style.color = color;
-        badge.innerHTML = `<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${color};margin-right:4px;flex-shrink:0;"></span>${exp.label}`;
+        badge.innerHTML = `<span style="display:inline-block;width:10px;height:10px;border-radius:50%;background:${color};margin-right:4px;flex-shrink:0;"></span>${exp.label}${exp.participation ? ` <span class="text-muted ms-1">· ${escHtml(exp.participation)}</span>` : ''}`;
         legend.appendChild(badge);
     });
 
@@ -313,7 +313,7 @@
                 const hdr = document.createElement('div');
                 hdr.className = 'list-group-item bg-light py-1 px-3 exp-header';
                 hdr.dataset.expIndex = item.exp_index;
-                hdr.innerHTML = `<small class="fw-bold"><a href="/expedition/${exp.qid}" class="text-decoration-none" style="color:${color}"><span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${color};margin-right:4px;"></span>${exp.label}</a></small>`;
+                hdr.innerHTML = `<small class="fw-bold"><a href="/expedition/${exp.qid}" class="text-decoration-none" style="color:${color}"><span style="display:inline-block;width:12px;height:12px;border-radius:50%;background:${color};margin-right:4px;"></span>${exp.label}</a>${exp.participation ? ` <span class="text-muted fw-normal">· ${escHtml(exp.participation)}</span>` : ''}</small>`;
                 frag.appendChild(hdr);
                 lastExpIndex = item.exp_index;
             }

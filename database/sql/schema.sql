@@ -182,6 +182,7 @@ CREATE TABLE `expedition_people` (
   `person_id` int(10) unsigned NOT NULL,
   `start_time` varchar(32) DEFAULT NULL,
   `end_time` varchar(32) DEFAULT NULL,
+  `details` text DEFAULT NULL,
   PRIMARY KEY (`expedition_id`,`person_id`),
   KEY `fk_ep_person` (`person_id`),
   CONSTRAINT `fk_ep_expedition` FOREIGN KEY (`expedition_id`) REFERENCES `expeditions` (`id`) ON DELETE CASCADE,

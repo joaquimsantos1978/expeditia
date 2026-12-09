@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Person;
+use App\Support\Participation;
 use Illuminate\Http\Request;
 
 class PersonController extends Controller
@@ -61,6 +62,8 @@ public function show(string $qid)
         'id'    => $exp->id,
         'qid'   => $exp->wikidata_qid,
         'label' => $exp->label ?? $exp->wikidata_qid,
+        // this person's part in it: roles, own dates, how it ended (empty when Wikidata has nothing)
+        'participation' => Participation::summary(Participation::fromPivot($exp->pivot ?? null)),
     ]);
 
     return view('people.show', compact('person', 'expeditionsData'));

@@ -54,6 +54,9 @@ class ApiController extends Controller
                 // The person's own dates on this expedition, when Wikidata records any (else null)
                 'participation_start' => $p->pivot->start_time ?? null,
                 'participation_end'   => $p->pivot->end_time ?? null,
+                // roles on this expedition (photographer, ornithologist...) and how the person's part ended
+                'roles'               => \App\Support\Participation::fromPivot($p->pivot ?? null)['roles'],
+                'end_cause'           => \App\Support\Participation::fromPivot($p->pivot ?? null)['end_cause'],
                 'wikidata_url' => 'https://www.wikidata.org/wiki/' . $p->wikidata_qid,
                 'api_url'      => route('api.person', $p->wikidata_qid),
             ]),

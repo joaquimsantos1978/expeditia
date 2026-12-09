@@ -258,6 +258,77 @@ class WikidataService
         ]);
     }
 
+    // Qualifiers that say what part someone played: "object of statement has role" (on
+    // the expedition's statement), "subject has role" (on the person's own), and
+    // "position held" (e.g. captain).
+    private const ROLE_QUALIFIERS = ['P3831', 'P2868', 'P39'];
+
+    /**
+     * What a participant did on the expedition and how their part ended, from the
+     * qualifiers of the expedition's participant (P710) statements:
+     *   ['Q1035' => ['roles' => ['Q33231', 'Q1028181'], 'end_cause' => 'Q4']]
+     * Roles can be several per person. Only participants with something are listed.
+     * Values are QIDs: their labels are resolved with the rest of the sync's labels.
+     */
+    public function extractParticipantDetails(array $entity): array
+    {
+        $out = [];
+
+        foreach ($entity['claims']['P710'] ?? [] as $claim) {
+            $qid = $claim['mainsnak']['datavalue']['value']['id'] ?? null;
+            if (!$qid) continue;
+
+            $details = $this->detailsFromQualifiers($claim['qualifiers'] ?? []);
+            if (!$details) continue;
+
+            $out[$qid] = isset($out[$qid]) ? $this->mergeParticipationDetails($out[$qid], $details) : $details;
+        }
+
+        return $out;
+    }
+
+    /** The same, from the person's own "participant in" (P1344) statements about this expedition. */
+    public function extractParticipationDetailsFromPerson(array $personEntity, string $expeditionQid): array
+    {
+        $out = [];
+
+        foreach ($personEntity['claims']['P1344'] ?? [] as $claim) {
+            if (($claim['mainsnak']['datavalue']['value']['id'] ?? null) !== $expeditionQid) continue;
+
+            $details = $this->detailsFromQualifiers($claim['qualifiers'] ?? []);
+            if ($details) $out = $out ? $this->mergeParticipationDetails($out, $details) : $details;
+        }
+
+        return $out;
+    }
+
+    /** Roles from both sides are added together (without repeats); the first end cause wins. */
+    public function mergeParticipationDetails(array $a, array $b): array
+    {
+        $roles = array_values(array_unique(array_merge($a['roles'] ?? [], $b['roles'] ?? [])));
+
+        return array_filter([
+            'roles'     => $roles,
+            'end_cause' => $a['end_cause'] ?? $b['end_cause'] ?? null,
+        ]);
+    }
+
+    private function detailsFromQualifiers(array $qualifiers): array
+    {
+        $roles = [];
+        foreach (self::ROLE_QUALIFIERS as $property) {
+            foreach ($qualifiers[$property] ?? [] as $snak) {
+                $id = $snak['datavalue']['value']['id'] ?? null;   // "unknown value" has no datavalue
+                if ($id) $roles[] = $id;
+            }
+        }
+
+        return array_filter([
+            'roles'     => array_values(array_unique($roles)),
+            'end_cause' => $qualifiers['P1534'][0]['datavalue']['value']['id'] ?? null,
+        ]);
+    }
+
     private function participationFromQualifiers(array $qualifiers): array
     {
         $start = $this->qualifierDate($qualifiers, 'P580');

@@ -149,6 +149,10 @@ class SyncController extends Controller
         // participant statements and from each person's "participant in" statements
         $ownDates = $this->wikidata->extractParticipantDates($entity);
 
+        // Roles (photographer, ornithologist...) and end cause (death...) of each participant
+        $ownDetails = $this->wikidata->extractParticipantDetails($entity);
+        $details    = [];
+
         foreach ($participantQids as $qid) {
             $personEntity = $personEntities[$qid] ?? null;
             if (!$personEntity) continue;
@@ -159,6 +163,13 @@ class SyncController extends Controller
             if ($data['_birth_place_qid']) $qidsToResolve[] = $data['_birth_place_qid'];
             if ($data['_death_place_qid']) $qidsToResolve[] = $data['_death_place_qid'];
             foreach ($data['_occupation_qids'] as $occQid) $qidsToResolve[] = $occQid;
+
+            $details[$qid] = $this->wikidata->mergeParticipationDetails(
+                $ownDetails[$qid] ?? [],
+                $this->wikidata->extractParticipationDetailsFromPerson($personEntity, $expedition->wikidata_qid)
+            );
+            foreach ($details[$qid]['roles'] ?? [] as $roleQid) $qidsToResolve[] = $roleQid;
+            if (!empty($details[$qid]['end_cause'])) $qidsToResolve[] = $details[$qid]['end_cause'];
         }
 
         $labelMap = $this->wikidata->getLabels($qidsToResolve);
@@ -177,8 +188,23 @@ class SyncController extends Controller
                 );
                 $pivot = ['start_time' => $dates['start'] ?? null, 'end_time' => $dates['end'] ?? null];
             }
+            if (Expedition::participationDetailsSupported()) {
+                $d     = $details[$qid] ?? [];
+                $roles = [];
+                foreach ($d['roles'] ?? [] as $roleQid) {
+                    if (!empty($labelMap[$roleQid])) $roles[] = ['qid' => $roleQid, 'label' => $labelMap[$roleQid]];
+                }
+                $cause = !empty($d['end_cause']) && !empty($labelMap[$d['end_cause']])
+                    ? ['qid' => $d['end_cause'], 'label' => $labelMap[$d['end_cause']]]
+                    : null;
 
-            $expedition->people()->syncWithoutDetaching([$person->id => $pivot]);        }
+                $pivot['details'] = ($roles || $cause)
+                    ? json_encode(array_filter(['roles' => $roles, 'end_cause' => $cause]), JSON_UNESCAPED_UNICODE)
+                    : null;
+            }
+
+            $expedition->people()->syncWithoutDetaching([$person->id => $pivot]);
+        }
 
         $expedition->load('people');
 

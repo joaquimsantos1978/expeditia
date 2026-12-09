@@ -172,10 +172,30 @@
 
     // ── Chain runner ──────────────────────────────────────────────────────────
 
+    // What to follow after a response: its `next` URL, or null to stop.
+    //
+    // A chain syncs ONE expedition. The server normally ends it with "done", but
+    // when it cannot tell (e.g. another chain on the same expedition got there
+    // first) it answers the last step with the first step of the NEXT unsynced
+    // expedition — and following that would sync every pending expedition from
+    // this one button. So remember which expedition this chain is for (the id in
+    // /sync/expedition/{id}/...) and stop as soon as it is offered another one.
+    function followUp(data, chain) {
+        const candidate = (data.next && !data.synced) ? data.next : null;
+        const m = candidate ? /\/sync\/expedition\/(\d+)\//.exec(candidate) : null;
+        if (!m) return { url: candidate, otherExpedition: false };
+
+        if (chain.expId === null) chain.expId = m[1];
+        else if (m[1] !== chain.expId) return { url: null, otherExpedition: true };
+
+        return { url: candidate, otherExpedition: false };
+    }
+
     async function runChain(startUrl, redirectUrl) {
             console.log('stepToMessage redirectUrl:', redirectUrl);
                 console.log('runChain redirectUrl:', redirectUrl);
         let next = startUrl;
+        const chain = { expId: (/\/sync\/expedition\/(\d+)\//.exec(startUrl) || [])[1] ?? null };
 
         while (next && syncRunning) {
             let data;
@@ -197,7 +217,11 @@
             appendLine(msg, type);
 
             // Stop after one expedition completes (don't cascade into the next unsynced one)
-            next = (data.next && !data.synced) ? data.next : null;
+            const follow = followUp(data, chain);
+            next = follow.url;
+            if (follow.otherExpedition) {
+                appendLine(`✅ Sync complete${doneNote(data.step ?? '', data)} <span style="color:#888">(the server offered to carry on with another expedition; stopped here)</span>`, 'success');
+            }
 
             if (next) await new Promise(r => setTimeout(r, 80));
         }

@@ -139,9 +139,17 @@
         <div class="mb-3">
             <strong>Participants:</strong>
             @foreach($expedition->people as $person)
+            @php
+                // The person's own dates on this expedition, when Wikidata records any
+                $from = $person->pivot->start_time ?? null;
+                $to   = $person->pivot->end_time ?? null;
+                $when = $from && $to ? ($from === $to ? $from : $from . ' – ' . $to)
+                      : ($from ? 'from ' . $from : ($to ? 'until ' . $to : null));
+            @endphp
             <a href="{{ route('people.show', $person->wikidata_qid) }}"
-               class="badge bg-secondary text-decoration-none me-1">
-                {{ $person->name ?? $person->wikidata_qid }}
+               class="badge bg-secondary text-decoration-none me-1"
+               @if($when) title="Took part {{ $when }} (the person's own dates on Wikidata; the expedition's are {{ $expedition->start_time }} – {{ $expedition->end_time }})" @endif>
+                {{ $person->name ?? $person->wikidata_qid }}@if($when) <span class="fw-normal opacity-75">· {{ $when }}</span>@endif
             </a>
             @endforeach
         </div>

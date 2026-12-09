@@ -203,6 +203,102 @@ class WikidataService
         }, $claims)));
     }
 
+    /**
+     * Participants' own dates on the expedition, from the qualifiers of its
+     * participant (P710) statements: start time (P580) and end time (P582), or a
+     * single point in time (P585). People often join late and leave early, so these
+     * are the dates their specimens are matched against, not the expedition's.
+     *
+     * Only participants with at least one date are listed:
+     *   ['Q1035' => ['start' => '1831-12', 'end' => '1836-10']]
+     * A participant with several statements gets the widest span.
+     */
+    public function extractParticipantDates(array $entity): array
+    {
+        $out = [];
+
+        foreach ($entity['claims']['P710'] ?? [] as $claim) {
+            $qid = $claim['mainsnak']['datavalue']['value']['id'] ?? null;
+            if (!$qid) continue;
+
+            $dates = $this->participationFromQualifiers($claim['qualifiers'] ?? []);
+            if (!$dates) continue;
+
+            $out[$qid] = isset($out[$qid]) ? $this->widenDates($out[$qid], $dates) : $dates;
+        }
+
+        return $out;
+    }
+
+    /**
+     * The same, from the person's side: their "participant in" (P1344)
+     * statements that point at this expedition. Wikidata editors record the
+     * dates on either item, so both are read.
+     */
+    public function extractParticipationFromPerson(array $personEntity, string $expeditionQid): array
+    {
+        $out = [];
+
+        foreach ($personEntity['claims']['P1344'] ?? [] as $claim) {
+            if (($claim['mainsnak']['datavalue']['value']['id'] ?? null) !== $expeditionQid) continue;
+
+            $dates = $this->participationFromQualifiers($claim['qualifiers'] ?? []);
+            if ($dates) $out = $out ? $this->widenDates($out, $dates) : $dates;
+        }
+
+        return $out;
+    }
+
+    /** The statement on the expedition wins; the person's own statement fills what it leaves open. */
+    public function mergeParticipationDates(array $fromExpedition, array $fromPerson): array
+    {
+        return array_filter([
+            'start' => $fromExpedition['start'] ?? $fromPerson['start'] ?? null,
+            'end'   => $fromExpedition['end']   ?? $fromPerson['end']   ?? null,
+        ]);
+    }
+
+    private function participationFromQualifiers(array $qualifiers): array
+    {
+        $start = $this->qualifierDate($qualifiers, 'P580');
+        $end   = $this->qualifierDate($qualifiers, 'P582');
+
+        if (!$start && !$end) {
+            $start = $end = $this->qualifierDate($qualifiers, 'P585');   // one moment: they were there only then
+        }
+
+        return array_filter(['start' => $start, 'end' => $end]);
+    }
+
+    private function widenDates(array $a, array $b): array
+    {
+        $starts = array_filter([$a['start'] ?? null, $b['start'] ?? null]);
+        $ends   = array_filter([$a['end'] ?? null, $b['end'] ?? null]);
+
+        return array_filter([
+            'start' => $starts ? min($starts) : null,
+            'end'   => $ends ? max($ends) : null,
+        ]);
+    }
+
+    /**
+     * A qualifier's date at the precision Wikidata recorded it. Wikidata stores
+     * "1822" as 1822-01-01 with precision "year", and the day is not part of the
+     * claim: reading it as 1 January would make "until 1822" end on that day.
+     */
+    private function qualifierDate(array $qualifiers, string $property): ?string
+    {
+        $value = $qualifiers[$property][0]['datavalue']['value'] ?? null;
+        if (!is_array($value) || empty($value['time'])) return null;
+
+        $parts     = explode('-', $this->formatWikidataDate($value['time']));
+        $precision = (int) ($value['precision'] ?? 11);
+
+        if ($precision <= 9)  return $parts[0] !== '' ? $parts[0] : null;
+        if ($precision == 10) return count($parts) >= 2 ? $parts[0] . '-' . $parts[1] : $parts[0];
+
+        return implode('-', $parts) ?: null;
+    }
     public function extractItinerary(array $entity): array
     {
         $points = [];

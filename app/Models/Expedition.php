@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Schema;
 
 class Expedition extends Model
 {
@@ -16,9 +17,29 @@ class Expedition extends Model
         'wikipedia_url',
     ];
 
+    private static ?bool $participationDates = null;
+
+    /**
+     * Whether expedition_people has the columns for a participant's own dates.
+     * Checked rather than assumed so the code can be deployed before the
+     * ALTER TABLE is run (no shell access on the host to run a migration): the
+     * feature simply stays off until the columns exist.
+     */
+    public static function participationDatesSupported(): bool
+    {
+        return self::$participationDates ??= Schema::hasColumn('expedition_people', 'start_time');
+    }
+
+    public static function forgetParticipationDatesSupport(): void
+    {
+        self::$participationDates = null;
+    }
+
     public function people()
     {
-        return $this->belongsToMany(Person::class, 'expedition_people');
+        $relation = $this->belongsToMany(Person::class, 'expedition_people');
+
+        return self::participationDatesSupported() ? $relation->withPivot('start_time', 'end_time') : $relation;
     }
 
     public function points()

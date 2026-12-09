@@ -145,6 +145,10 @@ class SyncController extends Controller
             ], 503);
         }
 
+        // Participants' own dates (people join late, leave early), from the expedition's
+        // participant statements and from each person's "participant in" statements
+        $ownDates = $this->wikidata->extractParticipantDates($entity);
+
         foreach ($participantQids as $qid) {
             $personEntity = $personEntities[$qid] ?? null;
             if (!$personEntity) continue;
@@ -163,8 +167,18 @@ class SyncController extends Controller
             $data = $this->resolvePersonLabels($data, $labelMap);
 
             $person = Person::updateOrCreate(['wikidata_qid' => $qid], $data);
-            $expedition->people()->syncWithoutDetaching([$person->id]);
-        }
+
+            // Always written, even when empty, so dates removed from Wikidata are cleared here too
+            $pivot = [];
+            if (Expedition::participationDatesSupported()) {
+                $dates = $this->wikidata->mergeParticipationDates(
+                    $ownDates[$qid] ?? [],
+                    $this->wikidata->extractParticipationFromPerson($personEntities[$qid] ?? [], $expedition->wikidata_qid)
+                );
+                $pivot = ['start_time' => $dates['start'] ?? null, 'end_time' => $dates['end'] ?? null];
+            }
+
+            $expedition->people()->syncWithoutDetaching([$person->id => $pivot]);        }
 
         $expedition->load('people');
 
@@ -1068,24 +1082,28 @@ class SyncController extends Controller
      */
     private function linkSpecimensToExpedition(Person $person, Expedition $expedition): void
     {
+        // The person's own dates on this expedition when Wikidata gives any (they
+        // may have joined late or left early), else the expedition's.
+        [$startTime, $endTime] = $this->participationWindow($person, $expedition);
+
         // No date info at all for this expedition — we have no way to tell
         // which (if any) of this person's specimens belong to it, so link
         // none via this date sweep. Without this guard, a missing start AND
         // end skipped the date filter entirely below, matching this person's
         // *entire* recorded history regardless of expedition.
-        if (!$expedition->start_time && !$expedition->end_time) return;
+        if (!$startTime && !$endTime) return;
 
         $query = Specimen::where('person_id', $person->id);
 
-        if ($expedition->start_time || $expedition->end_time) {
+        if ($startTime || $endTime) {
             // Wikidata dates may be year-only, year-month, or a full date.
             // Expand partial precision to the earliest/latest calendar day
             // it could mean, so a bare "1960" start doesn't accidentally
             // exclude real dates later in that same year at the day-precision
             // comparison below (a specimen dated "1960-06-15" is not <= the
             // bare string "1960" — it needs to compare against "1960-12-31").
-            $startFull = $expedition->start_time ? $this->expandToEarliestDate($expedition->start_time) : null;
-            $endFull   = $expedition->end_time   ? $this->expandToLatestDate($expedition->end_time)     : null;
+            $startFull = $startTime ? $this->expandToEarliestDate($startTime) : null;
+            $endFull   = $endTime   ? $this->expandToLatestDate($endTime)     : null;
 
             // Many Wikidata expedition entries have a start date but no
             // recorded end date. Without a ceiling here, that means "matches
@@ -1129,6 +1147,28 @@ class SyncController extends Controller
         foreach ($query->get() as $specimen) {
             $this->linkSpecimenToExpedition($specimen, $expedition);
         }
+    }
+
+    /**
+     * The dates within which this person's specimens count as belonging to the
+     * expedition: their own participation dates where Wikidata gives them, and the
+     * expedition's for whichever end it leaves open.
+     *
+     * @return array{0: ?string, 1: ?string} [start, end]
+     */
+    private function participationWindow(Person $person, Expedition $expedition): array
+    {
+        $own = Expedition::participationDatesSupported()
+            ? DB::table('expedition_people')
+                ->where('expedition_id', $expedition->id)
+                ->where('person_id', $person->id)
+                ->first(['start_time', 'end_time'])
+            : null;
+
+        return [
+            ($own->start_time ?? null) ?: $expedition->start_time,
+            ($own->end_time ?? null)   ?: $expedition->end_time,
+        ];
     }
 
     /**

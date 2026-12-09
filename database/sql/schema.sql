@@ -167,6 +167,7 @@ CREATE TABLE `expedition_occurrences` (
   `expedition_id` int(10) unsigned NOT NULL,
   `specimen_id` int(10) unsigned NOT NULL,
   `person_id` int(10) unsigned DEFAULT NULL,
+  `seen_at` timestamp NULL DEFAULT NULL,
   PRIMARY KEY (`id`),
   UNIQUE KEY `exp_occ_unique` (`expedition_id`,`specimen_id`),
   KEY `exp_occ_expedition_index` (`expedition_id`),

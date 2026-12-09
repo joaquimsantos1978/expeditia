@@ -562,6 +562,8 @@ class SyncController extends Controller
         // syncExpeditionGbif so georeference always runs before the map/search rebuild).
         DB::table('sync_state')->where('key', $stateKey)->delete();
 
+        $this->sweepStaleLinks($expedition);
+
         $count = $this->mapBuilder->build($expedition);
         $this->search->indexExpedition($expedition);
         foreach ($expedition->people as $p) {
@@ -876,13 +878,21 @@ class SyncController extends Controller
         $expedition->synced_at = null;
         $expedition->save();
 
-        // Start from no specimen links, so any that no longer apply are gone at the end.
-        //
-        // Points and map items are deliberately NOT wiped: the expedition page reads them, and
-        // deleting them here showed an empty expedition for the whole sync (minutes, for a big
-        // one). The points step and MapBuilder replace them, each in one transaction, once the
-        // new ones are ready.
-        \App\Models\ExpeditionOccurrence::where('expedition_id', $expedition->id)->delete();
+        // Nothing the expedition page or the counts read is wiped here — that showed an empty
+        // (or short) expedition for the whole sync, minutes for a big one. The points step and
+        // MapBuilder replace points and map items in one transaction once the new ones are
+        // ready, and the specimen links work by mark and sweep: every link this run confirms
+        // is stamped (see linkSpecimenToExpedition) and the last step deletes the ones that
+        // were not (see sweepStaleLinks).
+        if (ExpeditionOccurrence::seenSupported()) {
+            DB::table('sync_state')->updateOrInsert(
+                ['key' => 'links_sweep_' . $expedition->id],
+                ['value' => now()->format('Y-m-d H:i:s')]
+            );
+        } else {
+            // The `seen_at` column has not been added yet: start from no links, as before.
+            ExpeditionOccurrence::where('expedition_id', $expedition->id)->delete();
+        }
 
         // Force fresh Bionomia re-fetch for all participants
         $expedition->people()->update(['bionomia_synced_at' => null]);
@@ -1327,10 +1337,37 @@ class SyncController extends Controller
     {
         if (!$expedition) return;
 
-        ExpeditionOccurrence::firstOrCreate(
+        $seen = ExpeditionOccurrence::seenSupported() ? now() : null;
+
+        $link = ExpeditionOccurrence::firstOrCreate(
             ['expedition_id' => $expedition->id, 'specimen_id' => $specimen->id],
-            ['person_id'     => $specimen->person_id]
+            $seen ? ['person_id' => $specimen->person_id, 'seen_at' => $seen] : ['person_id' => $specimen->person_id]
         );
+
+        // A link that was already there is confirmed by this run too
+        if ($seen && !$link->wasRecentlyCreated) {
+            ExpeditionOccurrence::where('id', $link->id)->update(['seen_at' => $seen]);
+        }
+    }
+
+    /**
+     * End of a full resync: the links it did not confirm no longer apply (the specimen
+     * dropped out of the participant's dates, or of the data) — delete them. Only when a
+     * resync started it (resyncExpedition leaves the time it began); the ordinary chain
+     * never removed links and still does not.
+     */
+    private function sweepStaleLinks(Expedition $expedition): void
+    {
+        $key   = 'links_sweep_' . $expedition->id;
+        $since = DB::table('sync_state')->where('key', $key)->value('value');
+
+        if ($since === null || !ExpeditionOccurrence::seenSupported()) return;
+
+        ExpeditionOccurrence::where('expedition_id', $expedition->id)
+            ->where(fn($q) => $q->whereNull('seen_at')->orWhere('seen_at', '<', $since))
+            ->delete();
+
+        DB::table('sync_state')->where('key', $key)->delete();
     }
 
     private function appendToken(string $url, string $token): string

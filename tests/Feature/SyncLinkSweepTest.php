@@ -7,6 +7,7 @@ use App\Models\Expedition;
 use App\Models\Specimen;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use Tests\TestCase;
 
@@ -187,5 +188,43 @@ class SyncLinkSweepTest extends TestCase
         $this->sweep();
 
         $this->assertSame([1], $this->linked());
+    }
+
+    // ── A person Bionomia could not be reached for ───────────────────────────
+
+    public function test_a_bionomia_failure_does_not_cost_that_person_their_links(): void
+    {
+        $this->tables(true);
+        Expedition::forgetParticipationDatesSupport();
+        Schema::table('people', function ($t) {
+            $t->string('wikidata_qid')->nullable();
+            $t->string('bionomia_id')->nullable();
+        });
+        Schema::table('expeditions', function ($t) {
+            $t->string('start_time')->nullable();
+            $t->string('end_time')->nullable();
+        });
+        Schema::table('specimens', fn($t) => $t->string('event_date')->nullable());
+
+        DB::table('expeditions')->where('id', 7)->update(['start_time' => '1881-08-05', 'end_time' => '1881-08-24']);
+        DB::table('people')->insert(['id' => 1, 'wikidata_qid' => 'Q50', 'bionomia_id' => 'Q50']);
+        DB::table('expedition_people')->insert(['expedition_id' => 7, 'person_id' => 1]);
+
+        // specimens stored by an earlier sync: 1 inside the expedition's dates, 2 outside
+        DB::table('specimens')->where('id', 1)->update(['person_id' => 1, 'event_date' => '1881-08-10']);
+        DB::table('specimens')->where('id', 2)->update(['person_id' => 1, 'event_date' => '1950-01-01']);
+        foreach ([1, 2] as $i) DB::table('expedition_occurrences')->insert(['expedition_id' => 7, 'specimen_id' => $i, 'seen_at' => now()->subDay()]);
+
+        $this->resync();
+        sleep(1);
+        Http::fake(['bionomia.net/*' => Http::response('', 500)]);
+
+        $controller = app(SyncController::class);
+        $step = $controller->syncExpeditionBionomia(Request::create('/', 'GET'), 7);
+        $this->assertSame('failed', json_decode($step->getContent(), true)['phase'], 'Bionomia could not be reached');
+        $controller->syncExpeditionBionomia(Request::create('/', 'GET'), 7); // nobody left: the step ends
+        $this->sweep();
+
+        $this->assertSame([1], $this->linked(), 'the stored specimen inside the dates keeps its link; the one outside goes');
     }
 }

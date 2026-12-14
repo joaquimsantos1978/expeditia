@@ -22,6 +22,10 @@ use Illuminate\Support\Str;
  *    start of a sync is refused while it is, until the sync finishes (the last step
  *    clears it) or goes quiet for ACTIVE_WINDOW seconds.
  *
+ * The browser has priority over the cron: the start of a sync also queues it for the
+ * cron, which must not run it alongside the panel (it would hold the lock step after
+ * step and starve the panel). The cron is turned away until the panel goes quiet.
+ *
  * Both live in `sync_state`, so nothing else is needed on the host. The lock is taken
  * with an INSERT on the table's primary key (only one request can create the row) and
  * an expired one is taken over with a compare-and-swap UPDATE, so it is atomic on MySQL
@@ -80,9 +84,33 @@ class SyncGuard
             ->delete();
     }
 
-    public function markActive(int $expeditionId): void
+    /** Record a step, and who asked for it: the browser panel or the cron. */
+    public function markActive(int $expeditionId, bool $byCron = false): void
     {
-        DB::table('sync_state')->updateOrInsert(['key' => self::ACTIVE_KEY . $expeditionId], ['value' => (string) time()]);
+        DB::table('sync_state')->updateOrInsert(
+            ['key' => self::ACTIVE_KEY . $expeditionId],
+            ['value' => time() . ($byCron ? '|cron' : '|panel')]
+        );
+    }
+
+    /** Whether someone's browser is driving a sync of this expedition right now. */
+    public function drivenByPanel(int $expeditionId): bool
+    {
+        $last = DB::table('sync_state')->where('key', self::ACTIVE_KEY . $expeditionId)->value('value');
+
+        return $last !== null && str_ends_with($last, '|panel') && time() - (int) $last < self::ACTIVE_WINDOW;
+    }
+
+    /**
+     * Starting a sync also queues it for the cron, in case the browser is closed half way.
+     * Once it has finished there is nothing left to take over.
+     */
+    public function forgetCronHandover(int $expeditionId): void
+    {
+        DB::table('sync_state')
+            ->where('key', 'sync_next_url')
+            ->where('value', 'like', "%/sync/expedition/{$expeditionId}/%")
+            ->delete();
     }
 
     public function clearActive(int $expeditionId): void

@@ -6,6 +6,7 @@ use App\Http\Controllers\SyncController;
 use App\Services\SyncGuard;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\URL;
 use Tests\TestCase;
@@ -139,6 +140,56 @@ class SyncGuardTest extends TestCase
         $this->getJson('/sync/expedition/7/gbif-enrich')->assertStatus(403);
 
         $this->assertNotNull($this->guard->acquireStep(7), 'the refused request did not lock it');
+    }
+
+    // ── The cron and the browser panel ───────────────────────────────────────
+
+    public function test_the_cron_keeps_off_an_expedition_the_panel_is_syncing(): void
+    {
+        $this->guard->markActive(7);
+
+        $this->getJson('/sync/expedition/7/gbif-enrich?cron=1')
+            ->assertStatus(409)->assertJson(['status' => 'busy', 'kind' => 'panel_driving']);
+
+        $this->assertNotNull($this->guard->acquireStep(7), 'and it did not take the lock');
+    }
+
+    public function test_the_cron_takes_over_once_the_panel_goes_quiet(): void
+    {
+        DB::table('sync_state')->insert(['key' => 'sync_active_999', 'value' => (time() - SyncGuard::ACTIVE_WINDOW - 5) . '|panel']);
+
+        // 404 = the step ran (there is no expedition 999)
+        $this->getJson('/sync/expedition/999/gbif-enrich?cron=1')->assertStatus(404);
+    }
+
+    public function test_the_cron_carries_on_with_its_own_sync_and_never_turns_the_panel_away(): void
+    {
+        $this->getJson('/sync/expedition/999/gbif-enrich?cron=1')->assertStatus(404);
+        $this->assertFalse($this->guard->drivenByPanel(999));
+        $this->getJson('/sync/expedition/999/gbif-enrich?cron=1')->assertStatus(404);
+        $this->getJson('/sync/expedition/999/gbif-enrich')->assertStatus(404);
+        $this->assertTrue($this->guard->drivenByPanel(999));
+    }
+
+    public function test_the_cron_says_who_it_is_on_every_step(): void
+    {
+        Http::fake(['*' => Http::response(['status' => 'done'])]);
+        DB::table('sync_state')->insert(['key' => 'sync_next_url', 'value' => 'http://localhost/sync/expedition/7/meta']);
+
+        app(SyncController::class)->cronSync(Request::create('/', 'GET', ['token' => 't']));
+
+        Http::assertSent(fn($request) => str_contains($request->url(), '/sync/expedition/7/meta?') && str_contains($request->url(), 'cron=1'));
+    }
+
+    public function test_a_finished_sync_is_not_left_queued_for_the_cron(): void
+    {
+        DB::table('sync_state')->insert(['key' => 'sync_next_url', 'value' => 'http://localhost/sync/expedition/71/meta']);
+
+        $this->guard->forgetCronHandover(7);
+        $this->assertSame(1, DB::table('sync_state')->where('key', 'sync_next_url')->count(), 'another expedition stays queued');
+
+        $this->guard->forgetCronHandover(71);
+        $this->assertSame(0, DB::table('sync_state')->where('key', 'sync_next_url')->count());
     }
 
     // ── Starting a sync ──────────────────────────────────────────────────────

@@ -572,6 +572,7 @@ class SyncController extends Controller
         $expedition->synced_at = now();
         $expedition->save();
         $this->guard->clearActive($expedition->id); // finished: a new sync may start
+        $this->guard->forgetCronHandover($expedition->id);
 
         $this->institutions->refreshStats();
 
@@ -1003,7 +1004,7 @@ class SyncController extends Controller
         $steps = 0;
 
         while (time() - $startTime < $maxSeconds) {
-            $url = $this->appendToken($next, $token);
+            $url = $this->appendToken($next, $token) . '&cron=1'; // see GuardExpeditionStep
 
             try {
                 $response = Http::timeout(280)->get($url);

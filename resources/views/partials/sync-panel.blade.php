@@ -178,7 +178,9 @@
             btn.onclick = () => window.location.reload();
         } else {
             btn.innerHTML = btn._originalHtml;
-            btn.onclick = btn._originalOnclick;
+            // _originalOnclick is the attribute's text: set the attribute again to bring the handler back
+            btn.onclick = null;
+            if (btn._originalOnclick) btn.setAttribute('onclick', btn._originalOnclick);
         }
     }
 
@@ -221,15 +223,17 @@
     }
 
     // One request of the chain. When the server says another request for this expedition
-    // is still running (409 busy), wait and ask again — up to about a minute — instead of
-    // reporting a failure. Any other busy answer (a sync already under way) is returned as is.
+    // is still running (409 busy), wait and ask again instead of reporting a failure. The
+    // wait (30 × 5 s) outlasts the lock of a request that died (SyncGuard::STEP_TTL, 120 s).
+    // Any other busy answer (a sync already under way) is returned as is.
     async function fetchStep(url) {
         for (let attempt = 0; ; attempt++) {
             const res  = await fetch(url);
             const busy = res.status === 409 ? await res.json().catch(() => null) : null;
 
             if (busy && busy.status === 'busy') {
-                if (busy.kind !== 'step_busy' || attempt >= 12) return busy;
+                if (busy.kind !== 'step_busy') return busy;
+                if (attempt >= 30) return { status: 'error', message: 'Stopped waiting: this expedition is still busy with another sync request. The sync did not finish here.' };
                 if (attempt === 0) appendLine('⏳ ' + busy.message);
                 await new Promise(r => setTimeout(r, (busy.retry_after ?? 5) * 1000));
                 continue;
@@ -246,12 +250,15 @@
         let next = startUrl;
         const chain = { expId: (/\/sync\/expedition\/(\d+)\//.exec(startUrl) || [])[1] ?? null };
 
+        let failed = false;
+
         while (next && syncRunning) {
             let data;
             try {
                 data = await fetchStep(next);
             } catch (err) {
                 appendLine('❌ Request failed: ' + err.message, 'error');
+                failed = true;
                 break;
             }
 
@@ -262,6 +269,7 @@
 
             const { msg, type } = stepToMessage(data, redirectUrl);
             appendLine(msg, type);
+            if (data.status === 'error' || data.status === 'busy') failed = true;
 
             // Stop after one expedition completes (don't cascade into the next unsynced one)
             const follow = followUp(data, chain);
@@ -276,7 +284,7 @@
         // Finished
         syncRunning = false;
         document.getElementById('syncSpinner').style.display = 'none';
-        setButtonIdle(activeTriggerBtn, true, redirectUrl);
+        setButtonIdle(activeTriggerBtn, !failed, redirectUrl);
         activeTriggerBtn = null;
     }
 

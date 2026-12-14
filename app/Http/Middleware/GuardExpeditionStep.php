@@ -24,7 +24,19 @@ class GuardExpeditionStep
             abort(403, 'Invalid sync token.');
         }
 
-        $id    = (int) $request->route('id');
+        $id     = (int) $request->route('id');
+        $byCron = $request->boolean('cron');
+
+        // Someone is watching this sync run: the cron takes over only if they stop
+        if ($byCron && $this->guard->drivenByPanel($id)) {
+            return response()->json([
+                'status'      => 'busy',
+                'kind'        => 'panel_driving',
+                'message'     => 'This expedition is being synced from a browser.',
+                'retry_after' => SyncGuard::ACTIVE_WINDOW,
+            ], 409);
+        }
+
         $token = $this->guard->acquireStep($id);
 
         if ($token === null) {
@@ -37,7 +49,7 @@ class GuardExpeditionStep
         }
 
         try {
-            $this->guard->markActive($id);
+            $this->guard->markActive($id, $byCron);
 
             return $next($request);
         } finally {

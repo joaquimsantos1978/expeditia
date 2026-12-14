@@ -24,7 +24,8 @@ use Illuminate\Support\Str;
  *
  * The browser has priority over the cron: the start of a sync also queues it for the
  * cron, which must not run it alongside the panel (it would hold the lock step after
- * step and starve the panel). The cron is turned away until the panel goes quiet.
+ * step and starve the panel). The cron is turned away until the panel goes quiet, and a
+ * browser starting a sync the cron is busy with takes over at the end of its step.
  *
  * Both live in `sync_state`, so nothing else is needed on the host. The lock is taken
  * with an INSERT on the table's primary key (only one request can create the row) and
@@ -39,6 +40,10 @@ class SyncGuard
 
     /** How long an expedition counts as being synced after its last step. */
     public const ACTIVE_WINDOW = 120;
+
+    public const PANEL = 'panel';
+    public const CRON  = 'cron';
+    public const CLAIM = 'claim';
 
     private const LOCK_KEY   = 'sync_lock_';
     private const ACTIVE_KEY = 'sync_active_';
@@ -84,21 +89,31 @@ class SyncGuard
             ->delete();
     }
 
-    /** Record a step, and who asked for it: the browser panel or the cron. */
-    public function markActive(int $expeditionId, bool $byCron = false): void
+    /**
+     * Record who is working on the expedition: a step asked for by the browser PANEL or by
+     * the CRON, or a browser's CLAIM — it wants to start over while the cron is at it.
+     */
+    public function markActive(int $expeditionId, string $driver = self::PANEL): void
     {
         DB::table('sync_state')->updateOrInsert(
             ['key' => self::ACTIVE_KEY . $expeditionId],
-            ['value' => time() . ($byCron ? '|cron' : '|panel')]
+            ['value' => time() . '|' . $driver]
         );
     }
 
-    /** Whether someone's browser is driving a sync of this expedition right now. */
-    public function drivenByPanel(int $expeditionId): bool
+    /** Who worked on the expedition within ACTIVE_WINDOW, or null when nobody did. */
+    public function activeDriver(int $expeditionId): ?string
     {
         $last = DB::table('sync_state')->where('key', self::ACTIVE_KEY . $expeditionId)->value('value');
+        if ($last === null || time() - (int) $last >= self::ACTIVE_WINDOW) return null;
 
-        return $last !== null && str_ends_with($last, '|panel') && time() - (int) $last < self::ACTIVE_WINDOW;
+        return explode('|', $last)[1] ?? self::PANEL;
+    }
+
+    /** Whether someone's browser is syncing this expedition, or waiting to. */
+    public function drivenByPanel(int $expeditionId): bool
+    {
+        return in_array($this->activeDriver($expeditionId), [self::PANEL, self::CLAIM], true);
     }
 
     /**

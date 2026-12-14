@@ -49,7 +49,7 @@ class GuardExpeditionStep
         }
 
         try {
-            $this->guard->markActive($id, $byCron);
+            $this->guard->markActive($id, $byCron ? SyncGuard::CRON : SyncGuard::PANEL);
 
             return $next($request);
         } finally {

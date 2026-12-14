@@ -845,12 +845,28 @@ class SyncController extends Controller
         // Starting over wipes the specimen links and resets the cursors, which would wreck a
         // sync that is already under way. Take the step lock so that two clicks at the same
         // moment cannot both get past the check.
+        // The cron is another matter: whoever is watching takes over from it.
+        $driver = $this->guard->activeDriver($expedition->id);
+        $byCron = $driver === SyncGuard::CRON || $driver === SyncGuard::CLAIM;
+
         $lock = $this->guard->acquireStep($expedition->id);
-        if ($lock === null) return $this->alreadyRunning($expedition, 0);
+        if ($lock === null) {
+            if (!$byCron) return $this->alreadyRunning($expedition, 0);
+
+            // The claim turns the cron away from its next step; the panel asks again meanwhile
+            $this->guard->markActive($expedition->id, SyncGuard::CLAIM);
+
+            return response()->json([
+                'status'      => 'busy',
+                'kind'        => 'step_busy',
+                'message'     => 'The scheduled background sync is working on this expedition — taking over when its current step ends.',
+                'retry_after' => 5,
+            ], 409);
+        }
 
         try {
             $since = $this->guard->secondsSinceActivity($expedition->id);
-            if ($since !== null) return $this->alreadyRunning($expedition, $since);
+            if ($since !== null && !$byCron) return $this->alreadyRunning($expedition, $since);
 
             $response = $this->startResync($request, $expedition);
             $this->guard->markActive($expedition->id);

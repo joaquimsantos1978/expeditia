@@ -192,6 +192,32 @@ class SyncGuardTest extends TestCase
         $this->assertSame(0, DB::table('sync_state')->where('key', 'sync_next_url')->count());
     }
 
+    public function test_a_browser_takes_over_from_the_cron_at_the_end_of_its_step(): void
+    {
+        // the cron is in the middle of a step
+        $cronStep = $this->guard->acquireStep(7);
+        $this->guard->markActive(7, SyncGuard::CRON);
+
+        $response = $this->resync();
+        $this->assertSame(409, $response->getStatusCode());
+        $this->assertSame('step_busy', json_decode($response->getContent(), true)['kind'], 'the panel will ask again');
+
+        // the step ends: the cron's next one is turned away, so the lock stays free
+        $this->guard->releaseStep(7, $cronStep);
+        $this->getJson('/sync/expedition/7/gbif-enrich?cron=1')->assertStatus(409)->assertJson(['kind' => 'panel_driving']);
+
+        $this->assertSame(200, $this->resync()->getStatusCode());
+        $this->assertSame(SyncGuard::PANEL, $this->guard->activeDriver(7));
+    }
+
+    public function test_a_browser_can_start_a_sync_between_two_steps_of_the_cron(): void
+    {
+        $this->guard->markActive(7, SyncGuard::CRON);
+
+        $this->assertSame(200, $this->resync()->getStatusCode());
+        $this->assertSame(409, $this->resync()->getStatusCode(), 'and from then on it is a browser sync');
+    }
+
     // ── Starting a sync ──────────────────────────────────────────────────────
 
     private function resync()

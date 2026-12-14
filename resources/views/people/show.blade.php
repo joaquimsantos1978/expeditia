@@ -364,7 +364,7 @@
                     color, fillColor: color, fillOpacity: item.type==='point' ? 0.9 : 0.7,
                 }).addTo(map);
                 const exp = EXPS[item.exp_index];
-                marker.bindPopup(`<strong>${escHtml(item.name||'—')}</strong><br><small style="color:${color}">${exp?.label||''}</small><br><small>${escHtml(item.date_label||'')}</small>`, { maxWidth: 260 });
+                marker.bindPopup(() => mapPopupHtml(item, `<span style="color:${color}">${escHtml(exp?.label||'')}</span>`), { minWidth: 220, maxWidth: 280 });
                 marker.on('click', () => scrollToRow(item.id));
                 markers[item.id] = marker;
                 OverlapGroups.add(marker, item, color);  // specimens at identical coordinates: spiderfy on click

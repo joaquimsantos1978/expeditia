@@ -220,6 +220,54 @@ const OverlapGroups = (() => {
     };
 })();
 
+// ── Pin balloon ─────────────────────────────────────────────────────────────
+// Built when the balloon opens. `extra` is an optional line under the name.
+// Uses loadAndShowModal() from the page and openGeoreference() from the
+// specimen modal.
+function mapPopupHtml(item, extra = '') {
+    const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    const short = (s, n) => s.length > n ? s.slice(0, n - 1).trimEnd() + '…' : s;
+    const line = html => html ? `<div style="font-size:12px;line-height:1.35;margin-top:3px;">${html}</div>` : '';
+    const muted = text => `<span style="color:#6c757d">${text}</span>`;
+
+    const specimen = item.type !== 'point';
+    const thumb = specimen ? item.specimen_image : item.image;
+    // publishers pad verbatim localities with runs of empty parts ("; ; ; ;")
+    const place = String(item.verbatim_locality || item.locality || '').replace(/(\s*;\s*)+/g, '; ').replace(/^; |; $/g, '');
+    const institution = [item.institution_code, item.collection_code].filter(Boolean).join(' / ');
+
+    let coords = '';
+    const lat = Number(item.lat);
+    let lon = Number(item.lon);
+    if (item.lat && item.lon && isFinite(lat) && isFinite(lon)) {
+        if (lon > 180) lon -= 360;      // Antimeridian draws western points past 180°
+        const r = Number(item.coord_uncertainty_m);
+        const source = { georeference: 'georeference.it', gbif: 'GBIF', bionomia: 'Bionomia' }[item.coord_source];
+        coords = `${lat.toFixed(5)}, ${lon.toFixed(5)}`
+            + (r > 0 ? ' ' + muted('±' + (r >= 1000 ? (r / 1000).toFixed(1) + ' km' : Math.round(r) + ' m')) : '')
+            + (source ? ' ' + muted(`(${source})`) : '');
+    }
+
+    const links = [];
+    if (specimen) links.push(`<a href="#" onclick="loadAndShowModal(${Number(item.id)});return false;">🔍 Details</a>`);
+    const gbif = String(item.gbif_id ?? '').replace(/\D/g, '');
+    if (gbif) {
+        links.push(`<a href="https://www.gbif.org/occurrence/${gbif}" target="_blank" rel="noopener">GBIF ↗</a>`);
+        links.push(`<a href="https://georeference.it/georef?gbif=${gbif}" target="_blank" rel="noopener" onclick="openGeoreference('${gbif}');return false;">Georeference</a>`);
+    }
+
+    return (thumb ? `<img src="${esc(thumb)}" style="width:100%;max-height:110px;object-fit:contain;background:#f8f9fa;border-radius:4px;margin-bottom:6px;" onerror="this.style.display='none'">` : '')
+        + `<strong>${esc(item.name || '—')}</strong>`
+        + line(extra)
+        + line(esc(item.date_label || ''))
+        + line(item.recorded_by ? '👤 ' + esc(item.recorded_by) : '')
+        + line(place ? '📍 ' + esc(short(place, 120)) : '')
+        + line(!specimen && item.description ? muted(esc(short(String(item.description), 120))) : '')
+        + line(coords)
+        + line(institution ? muted(esc(institution)) : '')
+        + (links.length ? `<div style="display:flex;gap:10px;flex-wrap:wrap;font-size:12px;margin-top:6px;border-top:1px solid #eee;padding-top:6px;">${links.join('')}</div>` : '');
+}
+
 // ── Antimeridian ────────────────────────────────────────────────────────────
 // Longitudes are -180..180, so specimens collected either side of 180° (e.g. New
 // Zealand at 172°E and the Chatham Islands at 176°W, only ~8° apart) land on

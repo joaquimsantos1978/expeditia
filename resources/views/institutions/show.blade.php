@@ -297,8 +297,7 @@
                 const marker = L.circleMarker([item.lat, item.lon], {
                     renderer, radius: 6, color, fillColor: color, fillOpacity: 0.7,
                 }).addTo(map);
-                const img = item.specimen_image ? `<img src="${escHtml(item.specimen_image)}" style="width:100%;max-height:100px;object-fit:contain;background:#f8f9fa;border-radius:4px;margin-bottom:6px;"><br>` : '';
-                marker.bindPopup(`${img}<strong>${escHtml(item.name||'—')}</strong><br><small>${escHtml(item.date_label||'')}</small>`, { maxWidth: 240 });
+                marker.bindPopup(() => mapPopupHtml(item, `<span style="color:${color}">${escHtml(item.expedition_label||'')}</span>`), { minWidth: 220, maxWidth: 280 });
                 marker.on('click', () => scrollToRow(item.id));
                 markers[item.id] = marker;
                 OverlapGroups.add(marker, item, color);  // specimens at identical coordinates: spiderfy on click

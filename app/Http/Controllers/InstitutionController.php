@@ -135,7 +135,7 @@ class InstitutionController extends Controller
                 'specimens.locality', 'specimens.verbatim_locality',
                 'specimens.recorded_by', 'specimens.scientific_name',
                 'specimens.institution_code', 'specimens.collection_code',
-                'specimens.coord_uncertainty_m',
+                'specimens.coord_uncertainty_m', 'specimens.coord_source',
             )
             ->orderBy('expeditions.id')
             ->orderBy('map_items.order')

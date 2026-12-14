@@ -97,7 +97,7 @@ public function personMapData(string $qid)
                      'specimens.locality','specimens.verbatim_locality',
                      'specimens.recorded_by',
                      'specimens.institution_code','specimens.collection_code',
-                     'specimens.coord_uncertainty_m')
+                     'specimens.coord_uncertainty_m', 'specimens.coord_source')
             ->orderBy('map_items.order')
             ->chunk(500, function($chunk) use ($expIndex, $expedition, &$items) {
                 foreach ($chunk as $item) {

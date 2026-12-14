@@ -450,9 +450,7 @@
                     renderer, radius: isPoint ? 10 : 6,
                     color, fillColor: color, fillOpacity: isPoint ? 0.9 : 0.7,
                 }).addTo(map);
-                const _popupThumb = item.type === 'point' ? item.image : item.specimen_image;
-                const img = _popupThumb ? `<img src="${escHtml(_popupThumb)}" style="width:100%;max-height:120px;object-fit:contain;background:#f8f9fa;border-radius:4px;margin-bottom:6px;" onerror="this.style.display='none'"><br>` : '';
-                marker.bindPopup(`${img}<strong>${escHtml(item.name||'—')}</strong><br><small>${escHtml(item.date_label||'')}</small>`, { maxWidth: 260 });
+                marker.bindPopup(() => mapPopupHtml(item), { minWidth: 220, maxWidth: 280 });
                 marker.on('click', () => scrollToRow(item.id));
                 markers[item.id] = marker;
                 OverlapGroups.add(marker, item, color);  // specimens at identical coordinates: spiderfy on click

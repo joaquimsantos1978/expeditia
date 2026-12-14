@@ -165,22 +165,6 @@
         return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
     }
 
-    // Draws a route as one or more polylines, splitting at the antimeridian
-    // (±180°) so a jump like 178° → -175° takes the short way across the
-    // Pacific instead of a straight (wrong) line all the way across the map.
-    function drawGeoPolyline(map, points, style) {
-        points = RouteLine.collapse(points);
-        let segment = [];
-        points.forEach((pt, i) => {
-            if (i > 0 && Math.abs(pt[1] - points[i - 1][1]) > 180) {
-                if (segment.length > 1) L.polyline(segment, style).addTo(map);
-                segment = [];
-            }
-            segment.push(pt);
-        });
-        if (segment.length > 1) L.polyline(segment, style).addTo(map);
-    }
-
     function activateDetailsBtn(row) {
         const btn = row.querySelector('.details-btn');
         if (btn) { btn.disabled = false; btn.innerHTML = '🔍 Details'; }
@@ -372,16 +356,17 @@
                 // Only items with a real date can be placed in the chronology —
                 // undated items would otherwise all land on the same fallback
                 // sort position and connect to each other in arbitrary order.
-                if (item.date_label) {
-                    if (!expPoints[item.exp_index]) expPoints[item.exp_index] = [];
-                    expPoints[item.exp_index].push([item.lat, item.lon, item.date_label, item.type || 'specimen']);
+                if (RouteLine.usable(item)) {
+                    const key = `${item.exp_index}|${item.type || 'specimen'}`;
+                    if (!expPoints[key]) expPoints[key] = { idx: item.exp_index, entries: [] };
+                    expPoints[key].entries.push(RouteLine.entry(item));
                 }
             });
 
             // Polylines per expedition
             OverlapGroups.finish();
-            Object.entries(expPoints).forEach(([idx, pts]) => {
-                drawGeoPolyline(map, pts, { color: COLORS[idx % COLORS.length], weight: 1.5, opacity: 0.4 });
+            Object.values(expPoints).forEach(({ idx, entries }) => {
+                RouteLine.draw(map, entries, { color: COLORS[idx % COLORS.length], opacity: 0.4 });
             });
 
             setTimeout(() => {

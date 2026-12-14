@@ -303,33 +303,195 @@ const Antimeridian = {
     },
 };
 
-// ── Route line ──────────────────────────────────────────────────────────────
-// Joining every dated specimen in order draws a thick grey bundle (a thousand
-// zig-zagging 1.5px lines). Specimens collected on the same day collapse to one
-// vertex at their average position; itinerary points are kept as they are, and
-// repeated vertices are dropped. Entries are [lat, lon, date, type].
-const RouteLine = {
-    collapse(points) {
+// ── Route lines ─────────────────────────────────────────────────────────────
+// A line only says something when it joins one collector's places in a believable
+// order. So:
+//  - specimens join only when they carry a full date (1 January is left out: it
+//    is usually a bare year written as a date);
+//  - a day's specimens are one vertex, at the most central of their places, not
+//    at an average that may be nowhere;
+//  - a jump nobody is likely to have made is drawn dashed: still there to see,
+//    and to correct, but not read as part of the route.
+// Entries are { lat, lon, date, type } in date order.
+const RouteLine = (() => {
+    const JUMP_KM = 300, JUMP_KM_PER_DAY = 150;
+
+    const km = (a, b) => {
+        const p = Math.PI / 180;
+        const h = Math.sin((b.lat - a.lat) * p / 2) ** 2
+            + Math.cos(a.lat * p) * Math.cos(b.lat * p) * Math.sin((b.lon - a.lon) * p / 2) ** 2;
+        return 12742 * Math.asin(Math.min(1, Math.sqrt(h)));
+    };
+
+    function fullDay(label) {
+        const m = /^\d{4}-(\d\d)-(\d\d)(?!\d)/.exec(label || '');
+        return !!m && !(m[1] === '01' && m[2] === '01');
+    }
+
+    // The place among a day's places that is closest to all the others
+    function central(points) {
+        const places = new Map();
+        points.forEach(p => {
+            const key = `${p.lat},${p.lon}`;
+            if (!places.has(key)) places.set(key, { ...p, n: 0 });
+            places.get(key).n++;
+        });
+        let best = null, least = Infinity;
+        for (const a of places.values()) {
+            let total = 0;
+            for (const b of places.values()) total += km(a, b) * b.n;
+            if (total < least - 1e-9 || (Math.abs(total - least) <= 1e-9 && a.n > best.n)) { least = total; best = a; }
+        }
+        return best;
+    }
+
+    function vertices(entries) {
+        const rows = entries.map(e => ({ lat: Number(e.lat), lon: Number(e.lon), date: e.date, type: e.type }));
         const out = [];
-        for (let i = 0; i < points.length;) {
-            const date = points[i][2], type = points[i][3];
+        for (let i = 0; i < rows.length;) {
             let j = i;
-            if (date && type !== 'point') {
-                while (j + 1 < points.length && points[j + 1][2] === date && points[j + 1][3] !== 'point') j++;
+            if (rows[i].date && rows[i].type !== 'point') {
+                while (j + 1 < rows.length && rows[j + 1].date === rows[i].date && rows[j + 1].type !== 'point') j++;
             }
-            const grp = points.slice(i, j + 1).map(p => [Number(p[0]), Number(p[1])]);
-            let pt = grp[0];
-            if (grp.length > 1) {
-                const lons = grp.map(p => p[1]);
-                if (Math.max(...lons) - Math.min(...lons) <= 180) {      // don't average across the antimeridian
-                    pt = [grp.reduce((a, p) => a + p[0], 0) / grp.length, grp.reduce((a, p) => a + p[1], 0) / grp.length];
-                }
-            }
+            const v = j > i ? central(rows.slice(i, j + 1)) : rows[i];
             const prev = out[out.length - 1];
-            if (!prev || Math.abs(prev[0] - pt[0]) > 1e-6 || Math.abs(prev[1] - pt[1]) > 1e-6) out.push(pt);
+            if (!prev || Math.abs(prev.lat - v.lat) > 1e-6 || Math.abs(prev.lon - v.lon) > 1e-6) out.push(v);
             i = j + 1;
         }
         return out;
-    },
-};
+    }
+
+    function isJump(a, b) {
+        if (a.type === 'point' || b.type === 'point') return false;     // the itinerary is curated: sea voyages are real
+        const dist = km(a, b);
+        if (dist <= JUMP_KM) return false;
+        const days = Math.max(1, Math.abs(Date.parse(b.date.slice(0, 10)) - Date.parse(a.date.slice(0, 10))) / 864e5);
+        return dist / days > JUMP_KM_PER_DAY;
+    }
+
+    // Draws one route into `layer`, split at the antimeridian. Returns how many
+    // jumps it drew dashed.
+    function draw(layer, entries, { color, weight = 1.5, opacity = 0.5 }) {
+        const v = vertices(entries);
+        let run = [], jumps = 0;
+        const flush = () => {
+            if (run.length > 1) L.polyline(run, { color, weight, opacity, interactive: false }).addTo(layer);
+            run = [];
+        };
+        v.forEach((p, i) => {
+            const prev = v[i - 1];
+            if (prev) {
+                if (Math.abs(p.lon - prev.lon) > 180) flush();
+                else if (isJump(prev, p)) {
+                    flush();
+                    L.polyline([[prev.lat, prev.lon], [p.lat, p.lon]], { color, weight: 1.6, opacity: opacity * 0.7, dashArray: '3 8', interactive: false }).addTo(layer);
+                    jumps++;
+                }
+            }
+            run.push([p.lat, p.lon]);
+        });
+        flush();
+        return jumps;
+    }
+
+    const usable = item => item.type === 'point' ? !!item.date_label : fullDay(item.date_label);
+    const entry  = item => ({ lat: item.lat, lon: item.lon, date: item.date_label, type: item.type });
+
+    return { fullDay, usable, entry, vertices, isJump, draw };
+})();
+
+// ── One route per participant (expedition page) ─────────────────────────────
+// With a legend to switch each on and off.
+const ExpeditionRoutes = (() => {
+    // Blue is the itinerary and green the specimen pins: keep clear of both
+    const COLORS = ['#d9480f', '#7048e8', '#c2255c', '#0b7285', '#862e9c', '#e67700', '#495057', '#5f3dc4', '#a61e4d', '#087f5b'];
+    const plain = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+    // Whose specimen: the participant it is linked to; failing that, the one whose
+    // surname (and nobody else's) appears in "recorded by".
+    function participantOf(item, participants) {
+        const linked = participants.find(p => p.id === item.person_id);
+        if (linked) return linked;
+        const words = plain(item.recorded_by).split(/[^a-z]+/);
+        const found = participants.filter(p => {
+            const surname = plain(p.name).split(/[^a-z]+/).filter(Boolean).pop();
+            return surname && surname.length > 2 && words.includes(surname);
+        });
+        return found.length === 1 ? found[0] : null;
+    }
+
+    function tracks(items, participants) {
+        const byKey = new Map();
+        const track = (key, label) => {
+            if (!byKey.has(key)) byKey.set(key, { key, label, lines: new Map() });
+            return byKey.get(key);
+        };
+        let undated = 0;
+
+        items.forEach(item => {
+            if (!item.lat || !item.lon) return;
+            if (!RouteLine.usable(item)) { if (item.type !== 'point') undated++; return; }
+
+            let t, line = '';
+            if (item.type === 'point') t = track('itinerary', 'Itinerary');
+            else {
+                const p = participantOf(item, participants);
+                if (p) t = track('p' + p.id, p.name);
+                else {
+                    // unknown collectors share a switch, never a line
+                    t = track('other', 'Other collectors');
+                    line = plain(item.recorded_by).replace(/[^a-z]+/g, ' ').trim();
+                }
+            }
+            if (!t.lines.has(line)) t.lines.set(line, []);
+            t.lines.get(line).push(RouteLine.entry(item));
+        });
+
+        let next = 0;
+        const list = [...byKey.values()].sort((a, b) => (b.key === 'itinerary') - (a.key === 'itinerary') || (a.key === 'other') - (b.key === 'other'));
+        list.forEach(t => { t.color = t.key === 'itinerary' ? '#0d6efd' : t.key === 'other' ? '#868e96' : COLORS[next++ % COLORS.length]; });
+
+        return { list, undated };
+    }
+
+    function legend(map, list, undated, jumps) {
+        const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        const note = text => `<div style="color:#6c757d;font-size:11px;margin-top:3px;max-width:220px;">${text}</div>`;
+        const ctl = L.control({ position: 'bottomleft' });
+        ctl.onAdd = () => {
+            const div = L.DomUtil.create('div', 'leaflet-bar');
+            div.style.cssText = 'background:#fff;padding:4px 8px;font-size:12px;line-height:1.5;';
+            div.innerHTML = `<details${map.getSize().x > 600 ? ' open' : ''}><summary style="cursor:pointer;font-weight:600;">Routes</summary>`
+                + '<div style="max-height:150px;overflow-y:auto;">'
+                + list.map((t, i) => `<label style="display:flex;align-items:center;gap:5px;margin:0;cursor:pointer;white-space:nowrap;">`
+                    + `<input type="checkbox" checked data-i="${i}"><span style="width:14px;height:3px;background:${t.color};display:inline-block;"></span>${esc(t.label)}</label>`).join('')
+                + '</div>'
+                + (jumps ? note('Dashed: over 150 km a day — a long journey, or a wrong place or date.') : '')
+                + (undated ? note(`${undated} specimen(s) without a full date are not joined.`) : '')
+                + '</details>';
+            L.DomEvent.disableClickPropagation(div);
+            L.DomEvent.disableScrollPropagation(div);
+            div.querySelectorAll('input').forEach(box => box.addEventListener('change', () => {
+                const layer = list[Number(box.dataset.i)].layer;
+                if (box.checked) layer.addTo(map); else layer.remove();
+            }));
+            return div;
+        };
+        ctl.addTo(map);
+    }
+
+    function draw(map, items, participants) {
+        const { list, undated } = tracks(items, participants);
+        let jumps = 0;
+        list.forEach(t => {
+            t.layer = L.layerGroup().addTo(map);
+            t.lines.forEach(entries => { jumps += RouteLine.draw(t.layer, entries, { color: t.color, weight: 2.2, opacity: 0.8 }); });
+        });
+        // a track with a single place has no line to switch off
+        const drawn = list.filter(t => t.layer.getLayers().length);
+        if (drawn.length) legend(map, drawn, undated, jumps);
+    }
+
+    return { tracks, participantOf, draw };
+})();
 </script>

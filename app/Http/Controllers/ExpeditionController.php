@@ -110,7 +110,7 @@ public function mapData(string $qid, SpecimenMerger $merger)
             'specimens.recorded_by',
             'specimens.institution_code',
             'specimens.collection_code',
-            'specimens.coord_uncertainty_m', 'specimens.coord_source',
+            'specimens.coord_uncertainty_m', 'specimens.coord_source', 'specimens.person_id',
         )
         ->orderBy('map_items.order')
         ->get();

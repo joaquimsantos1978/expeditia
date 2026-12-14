@@ -207,29 +207,14 @@
     const QID    = '{{ $expedition->wikidata_qid }}';
     const markers = {};
     const allPoints = [];
-    const datedPoints = []; // only items with a date_label — used for the route line
+    // For the route lines: whose specimen is whose
+    const PARTICIPANTS = @json($expedition->people->map(fn($p) => ['id' => $p->id, 'name' => $p->name ?? $p->wikidata_qid])->values());
     let   cluster   = null;  // exposed for applyFilter
     const itemCache = {};
     let   allItems  = [];
 
     function escHtml(s) {
         return String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-    }
-
-    // Draws a route as one or more polylines, splitting at the antimeridian
-    // (±180°) so a jump like 178° → -175° takes the short way across the
-    // Pacific instead of a straight (wrong) line all the way across the map.
-    function drawGeoPolyline(map, points, style) {
-        points = RouteLine.collapse(points);
-        let segment = [];
-        points.forEach((pt, i) => {
-            if (i > 0 && Math.abs(pt[1] - points[i - 1][1]) > 180) {
-                if (segment.length > 1) L.polyline(segment, style).addTo(map);
-                segment = [];
-            }
-            segment.push(pt);
-        });
-        if (segment.length > 1) L.polyline(segment, style).addTo(map);
     }
 
     // ── Render placeholder rows from lightweight data ─────────────────────
@@ -455,16 +440,12 @@
                 markers[item.id] = marker;
                 OverlapGroups.add(marker, item, color);  // specimens at identical coordinates: spiderfy on click
                 allPoints.push([item.lat, item.lon]);
-                // Only items with a real date can be placed in the chronology —
-                // undated items would otherwise all land on the same fallback
-                // sort position and connect to each other in arbitrary order.
-                if (item.date_label) datedPoints.push([item.lat, item.lon, item.date_label, item.type]);
             });
 
             OverlapGroups.finish();
 
-            // Route line follows the chronology (itinerary points + dated specimens).
-            drawGeoPolyline(map, datedPoints, { color: '#6c757d', weight: 1.5, opacity: 0.4 });
+            // One route per participant, plus the itinerary (see ExpeditionRoutes)
+            ExpeditionRoutes.draw(map, items, PARTICIPANTS);
             setTimeout(() => {
                 map.invalidateSize();
                 allPoints.length > 0 ? map.fitBounds(allPoints, { padding: [30, 30] }) : map.setView([20, 0], 2);

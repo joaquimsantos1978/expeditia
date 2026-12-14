@@ -304,15 +304,15 @@ const Antimeridian = {
 };
 
 // ── Route lines ─────────────────────────────────────────────────────────────
-// A line only says something when it joins one collector's places in a believable
-// order. So:
+// A line joins the places of a journey in the order of their dates. To keep it
+// readable:
 //  - specimens join only when they carry a full date (1 January is left out: it
 //    is usually a bare year written as a date);
 //  - a day's specimens are one vertex, at the most central of their places, not
 //    at an average that may be nowhere;
 //  - a jump nobody is likely to have made is drawn dashed: still there to see,
 //    and to correct, but not read as part of the route.
-// Entries are { lat, lon, date, type } in date order.
+// Entries are { lat, lon, date, type }, in any order.
 const RouteLine = (() => {
     const JUMP_KM = 300, JUMP_KM_PER_DAY = 150;
 
@@ -345,8 +345,16 @@ const RouteLine = (() => {
         return best;
     }
 
+    // Like the server's sort key: a missing month or day sorts after the known ones
+    function sortKey(date) {
+        const m = /^(\d{4})(?:-(\d\d))?(?:-(\d\d))?/.exec(date || '');
+        return m ? `${m[1]}-${m[2] || '99'}-${m[3] || '99'}` : '9999-99-99';
+    }
+
     function vertices(entries) {
-        const rows = entries.map(e => ({ lat: Number(e.lat), lon: Number(e.lon), date: e.date, type: e.type }));
+        // a stable sort: entries of the same date keep the order they came in
+        const rows = entries.map(e => ({ lat: Number(e.lat), lon: Number(e.lon), date: e.date, type: e.type }))
+            .sort((a, b) => sortKey(a.date).localeCompare(sortKey(b.date)));
         const out = [];
         for (let i = 0; i < rows.length;) {
             let j = i;
@@ -400,8 +408,10 @@ const RouteLine = (() => {
     return { fullDay, usable, entry, vertices, isJump, draw };
 })();
 
-// ── One route per participant (expedition page) ─────────────────────────────
-// With a legend to switch each on and off.
+// ── Routes of the expedition page ───────────────────────────────────────────
+// One chronological route through the itinerary and the specimens. When two or
+// more participants can be told apart, each gets their own, and what cannot be
+// attributed stays with the itinerary. A legend switches them on and off.
 const ExpeditionRoutes = (() => {
     // Blue is the itinerary and green the specimen pins: keep clear of both
     const COLORS = ['#d9480f', '#7048e8', '#c2255c', '#0b7285', '#862e9c', '#e67700', '#495057', '#5f3dc4', '#a61e4d', '#087f5b'];
@@ -421,35 +431,37 @@ const ExpeditionRoutes = (() => {
     }
 
     function tracks(items, participants) {
-        const byKey = new Map();
-        const track = (key, label) => {
-            if (!byKey.has(key)) byKey.set(key, { key, label, lines: new Map() });
-            return byKey.get(key);
-        };
+        const rows = [];
         let undated = 0;
 
         items.forEach(item => {
             if (!item.lat || !item.lon) return;
             if (!RouteLine.usable(item)) { if (item.type !== 'point') undated++; return; }
+            rows.push({ item, owner: item.type === 'point' ? null : participantOf(item, participants) });
+        });
 
-            let t, line = '';
-            if (item.type === 'point') t = track('itinerary', 'Itinerary');
-            else {
-                const p = participantOf(item, participants);
-                if (p) t = track('p' + p.id, p.name);
-                else {
-                    // unknown collectors share a switch, never a line
-                    t = track('other', 'Other collectors');
-                    line = plain(item.recorded_by).replace(/[^a-z]+/g, ' ').trim();
-                }
-            }
-            if (!t.lines.has(line)) t.lines.set(line, []);
-            t.lines.get(line).push(RouteLine.entry(item));
+        // Splitting is only worth it when there are two or more to tell apart
+        const split = new Set(rows.filter(r => r.owner).map(r => r.owner.id)).size > 1;
+
+        const byKey = new Map();
+        rows.forEach(({ item, owner }) => {
+            const p = split ? owner : null;
+            const key = p ? 'p' + p.id : 'expedition';
+            if (!byKey.has(key)) byKey.set(key, { key, label: p?.name, entries: [] });
+            byKey.get(key).entries.push(RouteLine.entry(item));
         });
 
         let next = 0;
-        const list = [...byKey.values()].sort((a, b) => (b.key === 'itinerary') - (a.key === 'itinerary') || (a.key === 'other') - (b.key === 'other'));
-        list.forEach(t => { t.color = t.key === 'itinerary' ? '#0d6efd' : t.key === 'other' ? '#868e96' : COLORS[next++ % COLORS.length]; });
+        const list = [...byKey.values()].sort((a, b) => (b.key === 'expedition') - (a.key === 'expedition'));
+        list.forEach(t => {
+            if (t.key !== 'expedition') { t.color = COLORS[next++ % COLORS.length]; return; }
+            const points    = t.entries.some(e => e.type === 'point');
+            const specimens = t.entries.some(e => e.type !== 'point');
+            t.color = '#0d6efd';
+            t.label = !specimens ? 'Itinerary'
+                : !split ? 'Expedition route'
+                : points ? 'Itinerary and unattributed specimens' : 'Unattributed specimens';
+        });
 
         return { list, undated };
     }
@@ -485,7 +497,7 @@ const ExpeditionRoutes = (() => {
         let jumps = 0;
         list.forEach(t => {
             t.layer = L.layerGroup().addTo(map);
-            t.lines.forEach(entries => { jumps += RouteLine.draw(t.layer, entries, { color: t.color, weight: 2.2, opacity: 0.8 }); });
+            jumps += RouteLine.draw(t.layer, t.entries, { color: t.color, weight: 2.2, opacity: 0.8 });
         });
         // a track with a single place has no line to switch off
         const drawn = list.filter(t => t.layer.getLayers().length);

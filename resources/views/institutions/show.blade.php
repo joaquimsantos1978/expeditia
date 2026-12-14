@@ -290,7 +290,7 @@
                 // undated items would otherwise all land on the same fallback
                 // sort position and connect to each other in arbitrary order.
                 if (RouteLine.usable(item)) {
-                    const key = `${item.exp_index}|${item.person_id ?? item.recorded_by ?? ''}`;
+                    const key = `${item.exp_index}|${item.person_id ?? ''}`;
                     if (!expPoints[key]) expPoints[key] = { idx: item.exp_index, entries: [] };
                     expPoints[key].entries.push(RouteLine.entry(item));
                 }

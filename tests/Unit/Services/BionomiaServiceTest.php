@@ -117,6 +117,25 @@ class BionomiaServiceTest extends TestCase
         $this->assertNotNull($person->fresh()->bionomia_synced_at);
     }
 
+    public function test_a_specimen_the_person_both_collected_and_identified_is_imported(): void
+    {
+        $csv = implode("\n", [
+            self::HEADER,
+            'recorded,2001,ds1,CC0_1_0,,PRESERVED_SPECIMEN,,,,Madagascar,MG,1930-09-24,1930,Animalia,Hipposideridae,,MNHN,ZO,Z1,"Rand, A. L.",Bat a,,,,Bot,uri,2019',
+            '"recorded,identified",2002,ds1,CC0_1_0,,PRESERVED_SPECIMEN,,,,Madagascar,MG,1930-09-25,1930,Animalia,Hipposideridae,"Rand, A. L.",MNHN,ZO,Z2,"Rand, A. L.",Bat b,,,,Bot,uri,2019',
+            'identified,2003,ds1,CC0_1_0,,PRESERVED_SPECIMEN,,,,Canada,CA,1938-08-01,1938,Animalia,Soricidae,"Rand, A. L.",CMN,CMNMA,Z3,"Laing, H.",Sorex,,,,Bot,uri,2019',
+            '',
+        ]);
+        Http::fake(['bionomia.net/*' => Http::response($csv, 200)]);
+
+        [$person, $exp] = $this->make();
+        $total = (new BionomiaService())->syncAllPersonSpecimens($person, $exp);
+
+        $this->assertSame(2, $total);
+        $this->assertNotNull(Specimen::where('gbif_id', '2002')->first(), 'collected and identified: theirs');
+        $this->assertNull(Specimen::where('gbif_id', '2003')->first(), 'only identified: not theirs');
+    }
+
     public function test_import_resumes_across_calls_without_redownloading(): void
     {
         Http::fake(['bionomia.net/*' => Http::response($this->csv(), 200)]);

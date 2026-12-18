@@ -172,7 +172,9 @@ class BionomiaService
             $row = array_combine($header, $line);
             // Same scope as before: only specimens the person physically
             // collected; "identified" rows are post-hoc museum attributions.
-            if (($row['action'] ?? '') !== 'recorded') continue;
+            // Bionomia writes "recorded,identified" when the same person did both:
+            // that one is theirs too.
+            if (!in_array('recorded', explode(',', $row['action'] ?? ''), true)) continue;
 
             $batch[] = $row;
 

@@ -136,6 +136,78 @@ class BionomiaServiceTest extends TestCase
         $this->assertNull(Specimen::where('gbif_id', '2003')->first(), 'only identified: not theirs');
     }
 
+    // ── Specimens Bionomia no longer attributes to the person ────────────────
+
+    private function attributed(int $personId, string $gbifId, string $updatedAt = '2020-01-01 00:00:00'): void
+    {
+        DB::table('specimens')->insert(['gbif_id' => $gbifId, 'person_id' => $personId, 'updated_at' => $updatedAt]);
+    }
+
+    public function test_a_specimen_bionomia_no_longer_lists_loses_the_person(): void
+    {
+        Http::fake(['bionomia.net/*' => Http::response($this->csv(), 200)]);
+        [$person, $exp] = $this->make();
+
+        $this->attributed($person->id, '9001');              // taken away from them since
+        $this->attributed($person->id, '1003');              // "identified" only: skipped by the import
+        $this->attributed(999, '9002');                      // somebody else's
+        DB::table('specimens')->insert(['gbif_id' => '9003']); // nobody's
+
+        (new BionomiaService())->syncAllPersonSpecimens($person, $exp);
+
+        $this->assertNull(Specimen::where('gbif_id', '9001')->value('person_id'));
+        $this->assertNull(Specimen::where('gbif_id', '1003')->value('person_id'));
+        $this->assertSame(999, Specimen::where('gbif_id', '9002')->value('person_id'), "another person's is untouched");
+        $this->assertSame(1, Specimen::where('gbif_id', '9001')->count(), 'the specimen stays');
+        $this->assertSame($person->id, Specimen::where('gbif_id', '1001')->value('person_id'), 'what the CSV lists stays theirs');
+        $this->assertNull(DB::table('sync_state')->where('key', 'bionomia_started_Q157501')->value('value'), 'and the marker is gone');
+    }
+
+    public function test_nothing_is_detached_when_a_batch_could_not_be_written(): void
+    {
+        Http::fake(['bionomia.net/*' => Http::response($this->csv(), 200)]);
+        [$person, $exp] = $this->make();
+        $this->attributed($person->id, '9001');
+
+        Schema::table('specimens', fn($t) => $t->dropColumn('family')); // every upsert now fails
+
+        (new BionomiaService())->syncAllPersonSpecimens($person, $exp);
+
+        $this->assertSame($person->id, Specimen::where('gbif_id', '9001')->value('person_id'));
+    }
+
+    public function test_nothing_is_detached_until_the_whole_file_has_been_read(): void
+    {
+        Http::fake(['bionomia.net/*' => Http::response($this->csv(), 200)]);
+        [$person, $exp] = $this->make();
+        $this->attributed($person->id, '9001');
+
+        $service = new BionomiaService();
+        $service->importBatchRows     = 1;
+        $service->importBudgetSeconds = 0; // stop after every batch
+
+        $service->syncPersonSpecimensPage($person, $exp); // download
+        $r = $service->syncPersonSpecimensPage($person, $exp); // first batch
+        $this->assertFalse($r['done']);
+        $this->assertSame($person->id, Specimen::where('gbif_id', '9001')->value('person_id'), 'half way: still theirs');
+
+        $calls = 0;
+        while (!$r['done'] && $calls++ < 10) $r = $service->syncPersonSpecimensPage($person, $exp);
+
+        $this->assertNull(Specimen::where('gbif_id', '9001')->value('person_id'), 'at the end: gone');
+    }
+
+    public function test_a_file_that_would_take_most_of_a_persons_specimens_is_not_believed(): void
+    {
+        Http::fake(['bionomia.net/*' => Http::response($this->csv(), 200)]);
+        [$person, $exp] = $this->make();
+        foreach (range(1, 30) as $i) $this->attributed($person->id, (string) (8000 + $i));
+
+        (new BionomiaService())->syncAllPersonSpecimens($person, $exp);
+
+        $this->assertSame(30, Specimen::whereBetween('gbif_id', ['8001', '8030'])->where('person_id', $person->id)->count());
+    }
+
     public function test_import_resumes_across_calls_without_redownloading(): void
     {
         Http::fake(['bionomia.net/*' => Http::response($this->csv(), 200)]);

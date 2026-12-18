@@ -130,11 +130,14 @@ class BionomiaService
             \Log::warning("Bionomia CSV fetch failed for {$person->wikidata_qid} (bionomia_id: {$person->bionomia_id}, url: {$url}): HTTP " . (isset($response) ? $response->status() : 'n/a') . " — {$got}");
             @unlink($tmp);
             \DB::table('sync_state')->where('key', $stateKey)->delete();
+            \DB::table('sync_state')->where('key', $this->startedKey($person))->delete();
             return ['done' => true, 'skipped' => false, 'count' => 0, 'phase' => 'failed'];
         }
 
         rename($tmp, $path);
         \DB::table('sync_state')->updateOrInsert(['key' => $stateKey], ['value' => '0']);
+        // When this import began: see detachDropped()
+        \DB::table('sync_state')->updateOrInsert(['key' => $this->startedKey($person)], ['value' => now()->toDateTimeString()]);
 
         // Download is its own request; the import starts on the next call.
         return ['done' => false, 'skipped' => false, 'count' => 0, 'phase' => 'download'];
@@ -149,6 +152,7 @@ class BionomiaService
         $fh = fopen($path, 'rb');
         if (!$fh) {
             \DB::table('sync_state')->where('key', $stateKey)->delete();
+            \DB::table('sync_state')->where('key', $this->startedKey($person))->delete();
             return ['done' => true, 'skipped' => false, 'count' => 0, 'phase' => 'failed'];
         }
 
@@ -201,6 +205,7 @@ class BionomiaService
         // Whole file imported — clean up and mark the person as synced
         @unlink($path);
         \DB::table('sync_state')->where('key', $stateKey)->delete();
+        $this->detachDropped($person);
         $person->bionomia_synced_at = now();
         $person->save();
 
@@ -326,10 +331,58 @@ class BionomiaService
             );
         } catch (\Exception $e) {
             \Log::warning("Specimen batch import failed for {$person->wikidata_qid}: " . $e->getMessage());
+            // Part of the person's specimens was not written: this import says nothing about
+            // which ones Bionomia no longer lists (see detachDropped)
+            \DB::table('sync_state')->where('key', $this->startedKey($person))->update(['value' => 'failed']);
             return 0;
         }
 
         return count($mapped);
+    }
+
+    // -------------------------------------------------------------------------
+    // Specimens Bionomia no longer attributes to the person
+    // -------------------------------------------------------------------------
+
+    private function startedKey(Person $person): string
+    {
+        return 'bionomia_started_' . $person->wikidata_qid;
+    }
+
+    /**
+     * The import only writes what the CSV lists, so a specimen Bionomia has since taken
+     * away from the person (or only ever credited them for identifying) would stay theirs
+     * here, and the expedition it was linked to by their dates would keep it. Every row
+     * the import writes gets a fresh `updated_at`: the person's specimens not touched since
+     * this import began are the ones the CSV no longer lists. They lose the person; the
+     * specimen itself stays, as GBIF knows it.
+     *
+     * Only after a complete import with no failed batch: a partial one proves nothing. And
+     * not when it would take more than half of a person's specimens: that looks like a bad
+     * file, not like a curator's correction.
+     */
+    private function detachDropped(Person $person): void
+    {
+        $key     = $this->startedKey($person);
+        $started = \DB::table('sync_state')->where('key', $key)->value('value');
+        \DB::table('sync_state')->where('key', $key)->delete();
+
+        if (!$started || $started === 'failed') return;
+
+        $stale = fn() => \DB::table('specimens')
+            ->where('person_id', $person->id)
+            ->where(fn($q) => $q->whereNull('updated_at')->orWhere('updated_at', '<', $started));
+
+        $dropped = $stale()->count();
+        if ($dropped === 0) return;
+
+        $total = \DB::table('specimens')->where('person_id', $person->id)->count();
+        if ($total >= 20 && $dropped > $total / 2) {
+            \Log::warning("Bionomia import for {$person->wikidata_qid}: {$dropped} of {$total} specimens are no longer listed; left attributed, in case the file is bad.");
+            return;
+        }
+
+        $stale()->update(['person_id' => null]);
     }
 
     // -------------------------------------------------------------------------

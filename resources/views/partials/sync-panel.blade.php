@@ -73,11 +73,14 @@
     // Extra context to tack onto "Sync complete" when the terminating call
     // itself did real work (e.g. georeference.it corrected some specimens
     // right on the last page) — otherwise that final activity is invisible.
+    // These steps run in batches, and the last response only counts its own batch:
+    // `data.total` is the sum over the whole step (see runChain).
     function doneNote(step, data) {
-        if (step === 'gbif_enrich')  return ` — GBIF enrich: ${data.updated ?? 0} specimen(s) updated`;
+        const n = data.total ?? data.updated ?? 0;
+        if (step === 'gbif_enrich')  return ` — GBIF enrich: ${n} specimen(s) updated`;
         if (step === 'georeference') return data.georeference_down
             ? ' — ⚠️ georeference.it was unreachable and was skipped'
-            : ` — georeference.it: ${data.updated ?? 0} specimen(s) corrected`;
+            : ` — georeference.it: ${n} specimen(s) corrected`;
         return '';
     }
 
@@ -248,7 +251,7 @@
             console.log('stepToMessage redirectUrl:', redirectUrl);
                 console.log('runChain redirectUrl:', redirectUrl);
         let next = startUrl;
-        const chain = { expId: (/\/sync\/expedition\/(\d+)\//.exec(startUrl) || [])[1] ?? null };
+        const chain = { expId: (/\/sync\/expedition\/(\d+)\//.exec(startUrl) || [])[1] ?? null, totals: {} };
 
         let failed = false;
 
@@ -265,6 +268,12 @@
             // One line per itinerary point (what was updated from Wikidata)
             if (Array.isArray(data.places)) {
                 data.places.forEach(p => appendLine(placeLine(p)));
+            }
+
+            // Running total of what each batched step has done, for the closing line
+            if (data.step && typeof data.updated === 'number') {
+                chain.totals[data.step] = (chain.totals[data.step] ?? 0) + data.updated;
+                data.total = chain.totals[data.step];
             }
 
             const { msg, type } = stepToMessage(data, redirectUrl);

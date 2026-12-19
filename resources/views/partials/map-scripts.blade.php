@@ -268,6 +268,52 @@ function mapPopupHtml(item, extra = '') {
         + (links.length ? `<div style="display:flex;gap:10px;flex-wrap:wrap;font-size:12px;margin-top:6px;border-top:1px solid #eee;padding-top:6px;">${links.join('')}</div>` : '');
 }
 
+// ── Full page map ───────────────────────────────────────────────────────────
+// A button under the zoom buttons makes the map fill the window, and back again
+// (Esc too). Done with CSS rather than the browser's Fullscreen API, which iPhones
+// do not offer and which would hide the specimen window opened from a balloon.
+// Every map of a page that includes this script gets it.
+L.Map.addInitHook(function () {
+    const map = this, el = map.getContainer();
+    let button, scrolled = 0;
+    const isFull = () => el.classList.contains('map-full');
+
+    function label() {
+        button.innerHTML = `<i class="bi bi-${isFull() ? 'fullscreen-exit' : 'arrows-fullscreen'}"></i>`;
+        button.title = isFull() ? 'Exit full screen (Esc)' : 'Full screen';
+        button.setAttribute('aria-label', button.title);
+    }
+
+    function set(full) {
+        if (full === isFull()) return;
+        if (full) scrolled = window.scrollY;
+        el.classList.toggle('map-full', full);
+        document.body.style.overflow = full ? 'hidden' : '';
+        label();
+        map.invalidateSize({ animate: false });
+        // picking a pin scrolls the list underneath: go back to where the reader was
+        if (!full) window.scrollTo({ top: scrolled, behavior: 'instant' });
+    }
+
+    const ctl = L.control({ position: 'topleft' });
+    ctl.onAdd = () => {
+        const div = L.DomUtil.create('div', 'leaflet-bar');
+        button = L.DomUtil.create('a', 'map-full-toggle', div);
+        button.href = '#';
+        button.setAttribute('role', 'button');
+        label();
+        L.DomEvent.disableClickPropagation(div);
+        L.DomEvent.on(button, 'click', e => { L.DomEvent.preventDefault(e); set(!isFull()); });
+        return div;
+    };
+    ctl.addTo(map);
+
+    // Capture phase: to see that a window is open before the same Esc closes it
+    document.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && isFull() && !document.querySelector('.modal.show')) set(false);
+    }, true);
+});
+
 // ── Antimeridian ────────────────────────────────────────────────────────────
 // Longitudes are -180..180, so specimens collected either side of 180° (e.g. New
 // Zealand at 172°E and the Chatham Islands at 176°W, only ~8° apart) land on

@@ -12,6 +12,10 @@
         .card { border: none; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
         .expedition-image { width:100%; height:220px; object-fit:cover; border-radius:4px 4px 0 0; }
         #map { height:500px; width:100%; border-radius:4px; }
+        /* The map filling the window (see FullPageMap): above the navbar, below the modals.
+           !important because of the #map sizes and the position Leaflet sets inline. */
+        .leaflet-container.map-full { position:fixed !important; inset:0; z-index:1040; margin:0 !important;
+            width:100% !important; height:100% !important; border-radius:0; }
         .timeline-dot { width:12px; height:12px; border-radius:50%; background:#0d6efd; display:inline-block; margin-right:8px; }
         .timeline-dot.specimen { background:#198754; }
         @media (max-width:576px) {

@@ -272,9 +272,11 @@ function mapPopupHtml(item, extra = '') {
 // A button under the zoom buttons makes the map fill the window, and back again
 // (Esc too). Done with CSS rather than the browser's Fullscreen API, which iPhones
 // do not offer and which would hide the specimen window opened from a balloon.
-// Every map of a page that includes this script gets it.
+// The main map (#map) of a page that includes this script gets it, not the small one
+// in the specimen window.
 L.Map.addInitHook(function () {
     const map = this, el = map.getContainer();
+    if (el.id !== 'map') return;
     let button, scrolled = 0;
     const isFull = () => el.classList.contains('map-full');
 
